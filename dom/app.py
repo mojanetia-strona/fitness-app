@@ -22,13 +22,15 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.175'
+VERSION = '1.0.176'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
     'aroma': True,          # 28.11: dyfuzory zapachowe (płytki ESP32-C3 z podczerwienią) sterowane przez tę płytkę
-    'aroma_lvl_s': 1,       # poziom salon (1-6, 1 = najrzadziej)
-    'aroma_lvl_b': 1,       # poziom sypialnia
+    'aroma_lvl_s': 3,       # 28.11: biuro/salon w dzień (1-6, 1 = najrzadziej)
+    'aroma_eve_s': 1,       # biuro/salon wieczorem od 19:00 (wtedy jestem już raczej w sypialni)
+    'aroma_lvl_b': 2,       # sypialnia wieczorem od 18:00 (mała, zapach szybko się kumuluje)
+    'aroma_wake_b': 3,      # sypialnia przy budzeniu światłem (do wstania)
     'salon_day': 23.0,      # salon w dzień (wg Qingpinga; od 22.11 23°C, bo zimno)
     'salon_night': 18.0,    # salon w nocy (po odłożeniu telefonu)
     'bed_day': 17.0,        # sypialnia w dzień (tylko ochrona przed wychłodzeniem)
@@ -2526,7 +2528,7 @@ def aroma_packet(p, ip):
         a['pend'] = None
     if p[:2] == b'AH' and a.get('want') is not None and bool(a['on']) != a['want'] \
             and time.time() - a.get('sent', 0) > 50:
-        aroma_send(r, {'c': 'on', 'l': PLAN.get('aroma_lvl_' + r, 1)} if a['want'] else {'c': 'off'})
+        aroma_send(r, {'c': 'on', 'l': a.get('lvl_want') or aroma_level(r)} if a['want'] else {'c': 'off'})
 
 
 def aroma_send(r, c):
@@ -2566,14 +2568,36 @@ def aroma_retry_tick():
         pd['t'] = time.time()
 
 
-def aroma(r, on, why=''):
-    """Dyfuzor w pokoju r ('s' salon, 'b' sypialnia): on=True włącz na poziomie z PLAN, False wyłącz."""
+def aroma_level(r):
+    """Poziom wg pory (28.11): biuro L3 w dzień, L1 od 19:00; sypialnia L3 przy budzeniu, L2 wieczorem."""
+    if r == 's':
+        return PLAN.get('aroma_eve_s', 1) if mins() >= PLAN.get('eve_from', 1140) else PLAN.get('aroma_lvl_s', 3)
+    return PLAN.get('aroma_wake_b', 3) if state.get('wl') else PLAN.get('aroma_lvl_b', 2)
+
+
+def aroma(r, on, why='', lvl=None):
+    """Dyfuzor w pokoju r ('s' salon/biuro, 'b' sypialnia): on=True włącz (poziom wg pory albo lvl), False wyłącz.
+    Nigdy nie wysyłamy przycisku LIGHT: podświetlenie dyfuzorów ma zostać zgaszone (28.11)."""
     if not PLAN.get('aroma'):
         return
-    AR[r]['want'] = on
-    ok = aroma_send(r, {'c': 'on', 'l': PLAN.get('aroma_lvl_' + r, 1)} if on else {'c': 'off'})
-    log('dyfuzor %s %s%s%s' % (ROOM_NAME[r], 'on' if on else 'off', (', ' + why) if why else '',
-                               '' if ok else ' (plytka jeszcze sie nie zglosila, wysle po zgloszeniu)'))
+    a = AR[r]
+    a['want'] = on
+    if on:
+        a['lvl_want'] = lvl or aroma_level(r)
+    ok = aroma_send(r, {'c': 'on', 'l': a['lvl_want']} if on else {'c': 'off'})
+    log('dyfuzor %s %s%s%s%s' % (ROOM_NAME[r], 'on' if on else 'off', (' L%d' % a['lvl_want']) if on else '',
+                                 (', ' + why) if why else '',
+                                 '' if ok else ' (plytka jeszcze sie nie zglosila, wysle po zgloszeniu)'))
+
+
+def aroma_set_lvl(r, l, why=''):
+    """Zmiana poziomu dyfuzora, który już chodzi (np. biuro o 19:00 na L1)."""
+    a = AR[r]
+    if not PLAN.get('aroma') or not a.get('want') or a.get('lvl_want') == l:
+        return
+    a['lvl_want'] = l
+    aroma_send(r, {'c': 'level', 'l': l})
+    log('dyfuzor %s L%d%s' % (ROOM_NAME[r], l, (', ' + why) if why else ''))
 
 
 BLE = [None]
@@ -2875,6 +2899,8 @@ def pc_tick():
         NOW[0] = True
         log('komputer wlaczony')
         m = mins()
+        if not state.get('asleep') and not state.get('away') and not AR['s'].get('want'):
+            aroma('s', True, 'komputer wlaczony')  # 28.11: wracam do biurka
         if desk_quiet():
             DESK['t'] = time.time() - 15  # lampa nad biurkiem zapala się z komputerem: sprawdzenie za ok. 5 s
         mo = state.get('morn')
@@ -3120,8 +3146,10 @@ def tick_rules(sync, q):
                 aroma('s', True, 'powrot')
                 if bed_ok:
                     hum_on('bed_hum', 'b', None)
-                    aroma('b', True, 'powrot')
                     state['bed_eve'] = day_key()
+                if m >= 1080:  # 28.11: dyfuzor w sypialni tylko od 18:00, także w weekend
+                    aroma('b', True, 'powrot po 18:00')
+                    state['aroma_b_eve'] = day_key()
             if not state['away'] and dev.get('robot') and PLAN.get('robot_dock'):
                 # wracam: robot na stację, nawet jeśli nie skończył (dawne „Zadokuj Robota”)
                 try:
@@ -3204,6 +3232,7 @@ def tick_rules(sync, q):
                     ws // 60, ws % 60, wm // 60, wm % 60, ', budzik %d:%02d' % (am // 60, am % 60) if am is not None else ''))
                 state['wl'] = {'t0': time.time() - (m - ws) * 60}
                 state['wl_at'] = 0
+                aroma('b', True, 'budzenie swiatlem', PLAN.get('aroma_wake_b', 3))  # 28.11: budzę się w zapachu, do wstania
                 # 27.11: zasłony ruszają dopiero w połowie rozjaśniania (budził mnie ich dźwięk od razu na starcie)
                 # 26.11: powietrze rusza już z budzeniem (zaraz wstaję), nie dopiero po wstaniu
                 dev_set('salon_hum', 'on', True)
@@ -3251,8 +3280,8 @@ def tick_rules(sync, q):
             dev_set('salon_hum', 'sh_target', PLAN['rh_target'])
         dev_set('salon_pur', 'on', True)
         dev_set('salon_pur', 'sp_mode', 0, 'rano: salon oczyszczacz tryb dzienny')  # bieg ustawi reguła wg Qingpinga
-        aroma('s', True, 'rano')
-        aroma('b', bool(is_weekend()), 'rano')
+        aroma('s', True, 'wstalem')
+        aroma('b', False, 'wstalem (w dzien sypialnia bez zapachu)')
         if is_weekend():
             hum_on('bed_hum', 'b', 'rano: sypialnia nawilzacz on (weekend)')  # w weekend siedzę w sypialni; moc ustawi reguła wg RH
         else:
@@ -3277,7 +3306,16 @@ def tick_rules(sync, q):
         log('wieczor: jestem w domu, sypialnia %s i nawilzacz' % PLAN['bed_home'])
         trv_target('bed', PLAN['bed_home'])
         hum_on('bed_hum', 'b', None)
+
+    # --- 28.11: od 18:00 dyfuzor w sypialni (codziennie, także w weekend), gdy jestem w domu i nie śpię ---
+    if 1080 <= m and not asleep and not state.get('away') and state.get('aroma_b_eve') != day_key():
+        state['aroma_b_eve'] = day_key()
         aroma('b', True, 'wieczor, jestem w domu')
+
+    # --- 28.11: od 19:00 biuro/salon cicho na L1 (wieczorem jestem raczej w sypialni) ---
+    if m >= PLAN.get('eve_from', 1140) and not asleep and not state.get('away') and state.get('aroma_s_eve') != day_key():
+        state['aroma_s_eve'] = day_key()
+        aroma_set_lvl('s', PLAN.get('aroma_eve_s', 1), 'wieczor')
 
     # --- 21:00: zasłony w sypialni zasuwane (wieczorem dziwnie siedzieć przy odsłoniętych) ---
     if not nl_mode() and m >= PLAN['night_from'] and state.get('cur_state') != 'close' and once('cur_eve'):
