@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.177'
+VERSION = '1.0.178'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1968,7 +1968,10 @@ def air_start(room):
     for d in ROOM_DEV[room]:
         on, = dev_get(d, ['on'])
         rec['on'][d] = bool(on)
+    rec['aroma'] = bool(AR.get(room, {}).get('want'))  # 28.11: dyfuzor gaśnie przy otwartym oknie, wraca po zamknięciu
     air_put(room, rec)
+    if rec['aroma']:
+        aroma(room, False, 'okno otwarte')
     log('okno otwarte: %s, wylaczam i skrecam grzejnik' % ROOM_NAME[room])
     AIR_SELF[0] = True
     for d in ROOM_DEV[room]:
@@ -1987,6 +1990,8 @@ def air_stop(room, why):
         if on:
             dev_set(d, 'on', True)
     AIR_SELF[0] = False
+    if rec.get('aroma') and not state.get('asleep') and not state.get('away'):
+        aroma(room, True, 'okno zamkniete')  # chodził przed otwarciem (albo reguła chciała go włączyć w trakcie)
     t = rec.get('trv')
     if t is None:  # nie znamy celu sprzed otwarcia (np. po restarcie): bierzemy z planu na tę porę
         t = trv_plan(room)
@@ -2584,6 +2589,19 @@ def aroma(r, on, why='', lvl=None):
     if not PLAN.get('aroma'):
         return
     a = AR[r]
+    rec = air(r) if on else None
+    if rec:  # 28.11: okno otwarte, włączy się dopiero po zamknięciu
+        rec = dict(rec)
+        rec['aroma'] = True
+        air_put(r, rec)
+        log('dyfuzor %s on czeka na zamkniecie okna%s' % (ROOM_NAME[r], (', ' + why) if why else ''))
+        return
+    if not on and why != 'okno otwarte':
+        ar_ = air(r)
+        if ar_ and ar_.get('aroma'):  # wyłączenie w trakcie wietrzenia (noc, wyjście): po zamknięciu okna już nie wraca
+            ar_ = dict(ar_)
+            ar_['aroma'] = False
+            air_put(r, ar_)
     a['want'] = on
     if on:
         a['lvl_want'] = lvl or aroma_level(r)
