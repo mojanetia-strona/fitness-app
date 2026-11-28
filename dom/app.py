@@ -22,12 +22,13 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.176'
+VERSION = '1.0.177'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
     'aroma': True,          # 28.11: dyfuzory zapachowe (płytki ESP32-C3 z podczerwienią) sterowane przez tę płytkę
-    'aroma_lvl_s': 3,       # 28.11: biuro/salon w dzień (1-6, 1 = najrzadziej)
+    'aroma_lvl_s': 3,       # 28.11: biuro/salon od pobudki do włączenia komputera (1-6, 1 = najrzadziej)
+    'aroma_pc_s': 2,        # biuro/salon gdy komputer włączony (do 19:00)
     'aroma_eve_s': 1,       # biuro/salon wieczorem od 19:00 (wtedy jestem już raczej w sypialni)
     'aroma_lvl_b': 2,       # sypialnia wieczorem od 18:00 (mała, zapach szybko się kumuluje)
     'aroma_wake_b': 3,      # sypialnia przy budzeniu światłem (do wstania)
@@ -2571,7 +2572,9 @@ def aroma_retry_tick():
 def aroma_level(r):
     """Poziom wg pory (28.11): biuro L3 w dzień, L1 od 19:00; sypialnia L3 przy budzeniu, L2 wieczorem."""
     if r == 's':
-        return PLAN.get('aroma_eve_s', 1) if mins() >= PLAN.get('eve_from', 1140) else PLAN.get('aroma_lvl_s', 3)
+        if mins() >= PLAN.get('eve_from', 1140):
+            return PLAN.get('aroma_eve_s', 1)
+        return PLAN.get('aroma_pc_s', 2) if PC.get('on') else PLAN.get('aroma_lvl_s', 3)
     return PLAN.get('aroma_wake_b', 3) if state.get('wl') else PLAN.get('aroma_lvl_b', 2)
 
 
@@ -2899,8 +2902,13 @@ def pc_tick():
         NOW[0] = True
         log('komputer wlaczony')
         m = mins()
-        if not state.get('asleep') and not state.get('away') and not AR['s'].get('want'):
-            aroma('s', True, 'komputer wlaczony')  # 28.11: wracam do biurka
+        if not state.get('asleep') and not state.get('away'):
+            # 28.11: od pobudki biuro na L3 (więcej zapachu na start), od włączenia komputera L2, od 19:00 L1
+            lv = PLAN.get('aroma_eve_s', 1) if m >= PLAN.get('eve_from', 1140) else PLAN.get('aroma_pc_s', 2)
+            if AR['s'].get('want'):
+                aroma_set_lvl('s', lv, 'komputer wlaczony')
+            else:
+                aroma('s', True, 'komputer wlaczony', lv)
         if desk_quiet():
             DESK['t'] = time.time() - 15  # lampa nad biurkiem zapala się z komputerem: sprawdzenie za ok. 5 s
         mo = state.get('morn')
@@ -3233,6 +3241,7 @@ def tick_rules(sync, q):
                 state['wl'] = {'t0': time.time() - (m - ws) * 60}
                 state['wl_at'] = 0
                 aroma('b', True, 'budzenie swiatlem', PLAN.get('aroma_wake_b', 3))  # 28.11: budzę się w zapachu, do wstania
+                aroma('s', True, 'budzenie swiatlem', PLAN.get('aroma_lvl_s', 3))  # biuro też od pobudki, L3 do komputera
                 # 27.11: zasłony ruszają dopiero w połowie rozjaśniania (budził mnie ich dźwięk od razu na starcie)
                 # 26.11: powietrze rusza już z budzeniem (zaraz wstaję), nie dopiero po wstaniu
                 dev_set('salon_hum', 'on', True)
@@ -3280,7 +3289,8 @@ def tick_rules(sync, q):
             dev_set('salon_hum', 'sh_target', PLAN['rh_target'])
         dev_set('salon_pur', 'on', True)
         dev_set('salon_pur', 'sp_mode', 0, 'rano: salon oczyszczacz tryb dzienny')  # bieg ustawi reguła wg Qingpinga
-        aroma('s', True, 'wstalem')
+        if not AR['s'].get('want'):
+            aroma('s', True, 'wstalem')  # bez budzenia światłem: biuro rusza przy wstaniu
         aroma('b', False, 'wstalem (w dzien sypialnia bez zapachu)')
         if is_weekend():
             hum_on('bed_hum', 'b', 'rano: sypialnia nawilzacz on (weekend)')  # w weekend siedzę w sypialni; moc ustawi reguła wg RH
