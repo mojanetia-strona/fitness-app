@@ -31,7 +31,7 @@ class Device:
         self.did = None
         self.stamp = 0
         self.stamp_at = 0
-        self.mid = int(time.time()) % 10000
+        self.mid = 0
         self.fail = 0
 
     def _sock(self, timeout=2):
@@ -53,7 +53,9 @@ class Device:
     def send(self, method, params):
         if self.did is None or time.time() - self.stamp_at > 120:
             self._hello()
-        self.mid = (self.mid + 1) % 9999 + 1
+        # 29.11: id wiadomości rośnie także między restartami płytki (sekundy od 2023 x 10). Qingping ignoruje
+        # zapytania z id mniejszym niż ostatnio widziane, więc po restarcie płytki milkł, dopóki sam nie zrestartowano jego.
+        self.mid = max(self.mid + 1, (int(time.time()) - 1700000000) * 10)
         body = json.dumps({'id': self.mid, 'method': method, 'params': params}).encode()
         enc = cryptolib.aes(self.key, 2, self.iv).encrypt(_pad(body))
         stamp = self.stamp + int(time.time() - self.stamp_at) + 1
