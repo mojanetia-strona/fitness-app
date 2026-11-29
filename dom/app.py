@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.179'
+VERSION = '1.0.180'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -32,6 +32,8 @@ PLAN = {
     'aroma_eve_s': 1,       # biuro/salon wieczorem od 19:00 (wtedy jestem już raczej w sypialni)
     'aroma_lvl_b': 2,       # sypialnia wieczorem od 18:00 (mała, zapach szybko się kumuluje)
     'aroma_wake_b': 3,      # sypialnia przy budzeniu światłem (do wstania)
+    'aroma_pm_hi': 35,      # 29.11: biuro/salon, PM2.5 z Qingpinga powyżej: dyfuzor przerwa
+    'aroma_pm_lo': 20,      # ... poniżej: wraca (sypialnia bez limitu, nie ma czujnika i ma pachnieć)
     'salon_day': 23.0,      # salon w dzień (wg Qingpinga; od 22.11 23°C, bo zimno)
     'salon_night': 18.0,    # salon w nocy (po odłożeniu telefonu)
     'bed_day': 17.0,        # sypialnia w dzień (tylko ochrona przed wychłodzeniem)
@@ -2603,6 +2605,12 @@ def aroma(r, on, why='', lvl=None):
     if not PLAN.get('aroma'):
         return
     a = AR[r]
+    if r == 's':
+        if on and state.get('aroma_pm') and why != 'panel':
+            log('dyfuzor %s on czeka, az PM2.5 spadnie%s' % (ROOM_NAME[r], (', ' + why) if why else ''))
+            return  # przerwa z powodu PM: wróci sam, gdy powietrze się oczyści
+        if not on or why == 'panel':
+            state['aroma_pm'] = False  # noc, wyjście, okno albo ręcznie z panelu: koniec przerwy PM
     rec = air(r) if on else None
     if rec:  # 28.11: okno otwarte, włączy się dopiero po zamknięciu
         rec = dict(rec)
@@ -3405,6 +3413,16 @@ def tick_rules(sync, q):
                     ok = dev_set('salon_pur', 'sp_mode', 6)
                 if ok and dev_set('salon_pur', 'sp_fan', want - 1, 'salon oczyszczacz bieg %d (PM2.5 %d)' % (want, pm25)):
                     state['pur_lvl_at'] = time.time()
+
+    # --- 29.11: dyfuzor w biurze/salonie trzyma PM2.5 w ryzach: > 35 przerwa, < 20 wraca ---
+    if pm25 is not None and PLAN.get('aroma'):
+        a = AR['s']
+        if a.get('want') and pm25 > PLAN['aroma_pm_hi']:
+            aroma('s', False, 'PM2.5 %d, przerwa' % pm25)
+            state['aroma_pm'] = True  # ustawiamy po aroma(), bo każde inne wyłączenie kasuje przerwę
+        elif state.get('aroma_pm') and pm25 < PLAN['aroma_pm_lo'] and not asleep and not state.get('away') and not air('s'):
+            state['aroma_pm'] = False
+            aroma('s', True, 'PM2.5 %d, wracam' % pm25)
 
     # --- sypialnia: nawilżacz sam przestrzeliwuje cel, więc pilnuje go płytka (jego własny czujnik) ---
     # włączony przeze mnie lub przez Google Home: przy >= 55% pauza (off), przy <= 47% z powrotem on (tylko gdy jestem w domu).
