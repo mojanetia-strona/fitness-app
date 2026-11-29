@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.178'
+VERSION = '1.0.179'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -217,17 +217,17 @@ def local_minutes_since(iso):
 
 
 # ---------- Shelly (centralka BLU Gateway Gen3, lokalnie) ----------
-def trv_call(trv_id, method, params):
+def trv_call(trv_id, method, params, tries=3, timeout=10):
     gw = cfg.get('shelly_gw')
     if not gw or trv_id is None:
         return None
     body = json.dumps({'id': 1, 'method': 'BluTrv.Call',
                        'params': {'id': trv_id, 'method': method, 'params': params}})
     last = None
-    for i in range(3):
+    for i in range(tries):
         try:
             gc.collect()
-            r = requests.post('http://%s/rpc' % gw, data=body, headers={'Content-Type': 'application/json'}, timeout=10)
+            r = requests.post('http://%s/rpc' % gw, data=body, headers={'Content-Type': 'application/json'}, timeout=timeout)
             try:
                 j = r.json()
             finally:
@@ -237,7 +237,8 @@ def trv_call(trv_id, method, params):
             return j.get('result')
         except Exception as e:
             last = e
-            time.sleep(2)
+            if i < tries - 1:
+                time.sleep(2)
     raise last
 
 
@@ -1663,7 +1664,8 @@ def trv_target(name, temp, force=False):
     try:
         if BOOST.get(name) and temp < PLAN['bed_morning' if name == 'bed' else 'salon_morning']:
             boost_off(name)
-        trv_call(tid, 'TRV.SetTarget', {'id': 0, 'target_C': temp})
+        # 29.11: jedna próba, krótko (wcześniej 3 x 10 s blokowało cały poranek); błąd ponawia sprawdzanie głowic
+        trv_call(tid, 'TRV.SetTarget', {'id': 0, 'target_C': temp}, tries=1, timeout=6)
         state['trv_' + name] = temp
         state.pop('trv_retry_' + name, None)
         log('grzejnik %s -> %s' % (name, temp))
@@ -1930,6 +1932,8 @@ def bthome(addr, p):
     if 0x2D not in d:
         return
     w = win.get(mac) or {}
+    if mac == PLAN.get('bed_door') and 'open' in w and w['open'] != d[0x2D]:
+        DOOR_Q.append(d[0x2D])  # 29.11: kolejka zmian drzwi, żeby zajęta płytka nie zgubiła wejścia i wyjścia
     w['open'] = d[0x2D]
     w['bat'] = d.get(0x01, w.get('bat'))
     w['t'] = time.time()
@@ -1937,6 +1941,7 @@ def bthome(addr, p):
 
 
 win_seen = {}  # mac -> ostatnio zalogowany stan
+DOOR_Q = []    # zmiany drzwi sypialni zebrane z Bluetooth, przetwarzane po kolei
 WIN_ROOM = {'F4:01:CC:22:2E:77': 's', 'F4:01:CC:1B:C2:E8': 'b'}  # s = salon, b = sypialnia
 ROOM_DEV = {'s': ('salon_hum', 'salon_pur'), 'b': ('bed_hum',)}
 ROOM_TRV = {'s': 'salon', 'b': 'bed'}
@@ -2207,16 +2212,25 @@ def door_tick():
     """27.11: drzwi sypialni sprawdzane co 0,25 s (jak łazienka), a nie raz na obieg głównej pętli."""
     mac = PLAN.get('bed_door')
     w = win.get(mac) if mac else None
-    if w is None or win_seen.get(mac) == w['open']:
+    if w is None:
         return
-    first = mac not in win_seen
-    win_seen[mac] = w['open']
-    if not first:  # pierwszy odczyt po starcie płytki to stan, nie zdarzenie
-        t0 = time.time()
-        bed_door(bool(w['open']))  # najpierw światło, wpis do logu potem
-        bath_off_now('drzwi sypialni: lazienka off')
-        log('drzwi sypialni %s (od odbioru sygnalu %.1f s, wyslanie polecenia %.1f s)' % (
-            'otwarte' if w['open'] else 'zamkniete', t0 - w.get('t', t0), time.time() - t0))
+    evs = []
+    while DOOR_Q:
+        evs.append(DOOR_Q.pop(0))
+    if not evs and win_seen.get(mac) != w['open']:
+        evs = [w['open']]
+    for o in evs:
+        if win_seen.get(mac) == o:
+            continue
+        first = mac not in win_seen
+        win_seen[mac] = o
+        if not first:  # pierwszy odczyt po starcie płytki to stan, nie zdarzenie
+            t0 = time.time()
+            bed_door(bool(o))  # najpierw światło, wpis do logu potem
+            bath_off_now('drzwi sypialni: lazienka off')
+            log('drzwi sypialni %s (od odbioru sygnalu %.1f s, wyslanie polecenia %.1f s)%s' % (
+                'otwarte' if o else 'zamkniete', t0 - w.get('t', t0), time.time() - t0,
+                ' [z kolejki]' if len(evs) > 1 else ''))
 
 
 def http_tick():
@@ -3301,6 +3315,10 @@ def tick_rules(sync, q):
             ok = wiz({'state': False}) is not None  # wysyłamy zawsze (np. po restarcie płytki), lampka już wyłączona nic nie robi
             if was_on:
                 log('budzenie swiatlem: wstalem, lampka off' if ok else 'lampka sypialnia nie odpowiada (%s)' % state.get('wiz_err'))
+        # 29.11: zasłony zaraz po światłach (wcześniej na końcu, za nawilżaczami i grzejnikami: ponad minuta)
+        if not (state.get('cur_state') == 'open' and state.get('cur_day') == day_key()):
+            curtains('open', 'wstalem', quiet=False)
+        door_tick()  # drzwi sypialni w trakcie poranka (wejście z powrotem do sypialni)
         # tryb dzienny: nawilżacz na stałą wilgotność (dalej moc ustawia reguła wg Qingpinga), oczyszczacz na auto
         dev_set('salon_hum', 'on', True)
         if dev_set('salon_hum', 'sh_mode', 0, 'rano: salon nawilzacz tryb dzienny'):
@@ -3320,9 +3338,7 @@ def tick_rules(sync, q):
         state['bed_off_at'] = None
         trv_target('bed', PLAN['bed_home'] if is_weekend() else PLAN['bed_day'])
         state['night_on'] = False
-        # zasłony: jeśli nie otworzyły się już przy budzeniu, otwieramy teraz (zwykła prędkość)
-        if not (state.get('cur_state') == 'open' and state.get('cur_day') == day_key()):
-            curtains('open', 'wstalem', quiet=False)
+        door_tick()
     if state.get('bed_off_at') and time.time() >= state['bed_off_at']:
         state['bed_off_at'] = None
         # w tygodniu do 18:00 sypialnia stoi pusta; w weekend jestem w domu
