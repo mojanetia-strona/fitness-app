@@ -2,6 +2,11 @@
 import time, json, machine, network, gc
 
 RAW = 'https://raw.githubusercontent.com/mojanetia-strona/fitness-app/main/dom/'
+
+
+def NOCACHE():
+    # 29.11: parametr omija serwery pośrednie GitHuba (potrafiły kilka minut podawać starą wersję)
+    return '?t=%d' % time.time()
 FILES = ('miio.mpy', 'app.mpy', 'main.py', 'ucho.py', 'aroma.py')  # .mpy = skompilowane, mniej pamięci
 
 
@@ -34,7 +39,7 @@ def get_file(name):
         import requests
     except ImportError:
         import urequests as requests
-    r = requests.get(RAW + name)
+    r = requests.get(RAW + name + NOCACHE())
     if r.status_code == 200:
         with open(name, 'w') as o:
             o.write(r.text)
@@ -90,7 +95,7 @@ def update():
         local = ''
     try:
         gc.collect()
-        r = requests.get(RAW + 'version.txt')
+        r = requests.get(RAW + 'version.txt' + NOCACHE())
         remote = r.text.strip() if r.status_code == 200 else ''
         r.close()
         def ver(s):
@@ -104,7 +109,7 @@ def update():
         files = ('main.py', 'aroma.py') if is_aroma() else FILES  # płytka dyfuzora: tylko swoje pliki
         for f in files:
             gc.collect()
-            r = requests.get(RAW + f)
+            r = requests.get(RAW + f + NOCACHE())
             if r.status_code != 200:
                 r.close()
                 return
