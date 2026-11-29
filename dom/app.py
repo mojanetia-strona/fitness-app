@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.181'
+VERSION = '1.0.182'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -3417,7 +3417,8 @@ def tick_rules(sync, q):
     # --- 29.11: dyfuzor w biurze/salonie trzyma PM2.5 w ryzach: > 35 przerwa, < 20 wraca ---
     if pm25 is not None and PLAN.get('aroma'):
         a = AR['s']
-        if a.get('want') and pm25 > PLAN['aroma_pm_hi']:
+        running = a.get('want') or (a.get('want') is None and a.get('on'))  # po restarcie: stan zgłoszony przez płytkę dyfuzora
+        if running and pm25 > PLAN['aroma_pm_hi']:
             aroma('s', False, 'PM2.5 %d, przerwa' % pm25)
             state['aroma_pm'] = True  # ustawiamy po aroma(), bo każde inne wyłączenie kasuje przerwę
         elif state.get('aroma_pm') and pm25 < PLAN['aroma_pm_lo'] and not asleep and not state.get('away') and not air('s'):
