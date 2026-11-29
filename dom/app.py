@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.183'
+VERSION = '1.0.184'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -2542,8 +2542,10 @@ def aroma_packet(p, ip):
     a = AR[r]
     first = not a.get('seen')
     a['ip'], a['seen'], a['on'], a['lvl'] = ip, time.time(), d.get('on'), d.get('lvl')
-    if first:
+    if first or (d.get('v') and a.get('v') and d.get('v') != a.get('v')):
         log('dyfuzor %s: w sieci (%s, %s, %s, wifi %s dBm)' % (ROOM_NAME[r], ip, d.get('v'), 'on' if d.get('on') else 'off', d.get('rssi')))
+    if d.get('v'):
+        a['v'] = d.get('v')
     pd = a.get('pend')
     if p[:2] == b'AA' and pd and d.get('id') == pd['c'].get('id'):
         log('dyfuzor %s: %s odebrane przez plytke (proba %d, wifi %s dBm)' % (ROOM_NAME[r], pd['c'].get('c'), pd['n'], d.get('rssi')))
