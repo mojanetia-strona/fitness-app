@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.186'
+VERSION = '1.0.187'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1538,7 +1538,6 @@ def nl_event(on):
         # salon cicho już w trybie czytania (jak w nocy)
         dev_set('salon_hum', 'sh_mode', 1, 'salon nawilzacz tryb nocny (czytanie)')
         dev_set('salon_pur', 'sp_mode', 3, 'salon oczyszczacz tryb nocny (czytanie)')
-        dev_set('bed_pur', 'bp_mode', 1, 'sypialnia oczyszczacz tryb nocny (czytanie)')  # 30.11: cicho, off dopiero na noc
         # łazienka od razu nocna: jeśli świeci, zostaje jedna żarówka 2700 K 15%
         bips = sorted(room_ips('bath'))
         lit = [x['ip'] for mac, x in ws_present().items() if room_of(mac) == 'bath' and x['p'].get('state')]
