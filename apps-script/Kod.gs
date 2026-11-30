@@ -829,41 +829,54 @@ function spotifyToken_() {
   if (j.refresh_token) pr.setProperty('SPOTIFY_REFRESH', j.refresh_token);
   return j.access_token || null;
 }
-// Poranek: Samsung (MacroDroid, webhook z właściwości SAMSUNG_HOOK) wznawia Spotify, potem arkusz przełącza na playlistę.
+// Poranek (30.11): soundbar Samsung przez Spotify Connect (sam się budzi z czuwania), z poranną głośnością.
+// Stary sposób (Samsung + MacroDroid + głośnik ULT FIELD 1) usunięty 30.11.
+// Właściwości (opcjonalne): SPOTIFY_BAR = nazwa soundbara w Spotify (wyrażenie, domyślnie „soundbar|q930”), SPOTIFY_VOL = głośność rano (domyślnie 20).
 function morningMusic_(ss) {
-  const hook = PropertiesService.getScriptProperties().getProperty('SAMSUNG_HOOK');
-  if (hook) {
-    try { UrlFetchApp.fetch(hook, { muteHttpExceptions: true }); } catch (e) {}
-    for (let i = 0; i < 6; i++) { Utilities.sleep(3000); const r = spotifyPlay_(ss, true); if (r.indexOf('gra na') === 0) return r; }
-    return spotifyPlay_(ss);
+  let r = '';
+  for (let i = 0; i < 4; i++) {
+    try { r = spotifyPlay_(ss, true); } catch (e) { r = 'blad spotify: ' + e.message; } // np. chwilowa blokada „Turnstile” zamiast JSON
+    if (r.indexOf('gra na') === 0) return r;
+    Utilities.sleep(2500);
   }
-  return spotifyPlay_(ss);
+  try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([new Date(), 'spotify: ' + r]); } catch (e) {}
+  return r;
 }
-// Gra poranną playlistę na telefonie (Spotify Connect). Zwraca krótki opis wyniku, który trafia do logu Dom.
+function spotifyBarRe_() { return new RegExp(PropertiesService.getScriptProperties().getProperty('SPOTIFY_BAR') || 'soundbar|q930', 'i'); }
+// Gra poranną playlistę na soundbarze (Spotify Connect). Zwraca krótki opis wyniku do logu Dom.
 function spotifyPlay_(ss, quiet) {
   const at = spotifyToken_(); if (!at) return 'niepolaczony';
-  const h = { Authorization: 'Bearer ' + at };
+  const h = { Authorization: 'Bearer ' + at }, re = spotifyBarRe_();
   const dv = JSON.parse(UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/devices', { headers: h, muteHttpExceptions: true }).getContentText()).devices || [];
-  const d = dv.filter(x => x.is_active)[0] || dv.filter(x => x.type === 'Smartphone')[0];
+  const d = dv.filter(x => re.test(x.name))[0];
   let res;
-  if (!d) res = 'brak urzadzenia (' + dv.map(x => x.name).join(', ') + ')';
+  if (!d) res = 'brak soundbara (' + dv.map(x => x.name).join(', ') + ')';
   else {
-    const pl = morningPlaylist_();
+    const pl = morningPlaylist_(), vol = Number(PropertiesService.getScriptProperties().getProperty('SPOTIFY_VOL') || 20);
+    const setVol = () => UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/volume?volume_percent=' + vol + '&device_id=' + d.id, { method: 'put', headers: h, muteHttpExceptions: true });
+    setVol(); // przed startem, żeby nie huknęło głośnością z wieczora
     UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/shuffle?state=true&device_id=' + d.id, { method: 'put', headers: h, muteHttpExceptions: true });
     const r = UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/play?device_id=' + d.id, { method: 'put', headers: h, muteHttpExceptions: true,
       contentType: 'application/json', payload: JSON.stringify({ context_uri: pl.uri }) });
-    res = 'gra na ' + d.name + ': ' + pl.name + ' (' + r.getResponseCode() + ')';
+    const ok = r.getResponseCode() < 300;
+    if (ok) { Utilities.sleep(800); setVol(); }
+    res = (ok ? 'gra na ' : 'blad startu na ') + d.name + ': ' + pl.name + ' (' + r.getResponseCode() + ')' + (ok ? ', glosnosc ' + vol : '');
     // zapamiętaj, że dziś grała poranna muzyka i na którym urządzeniu (Komputer ON → Muzyka Poranna OFF)
-    PropertiesService.getScriptProperties().setProperty('MUSIC_ON', JSON.stringify({ d: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), id: d.id }));
+    if (ok) PropertiesService.getScriptProperties().setProperty('MUSIC_ON', JSON.stringify({ d: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), id: d.id }));
   }
   if (!quiet || res.indexOf('gra na') === 0) try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([new Date(), 'spotify: ' + res]); } catch (e) {}
   return res;
 }
+// Test z edytora: lista urządzeń Spotify (czy widać soundbar, także w czuwaniu). Wynik w logu wykonania.
+function testSpotifyUrzadzenia() {
+  const at = spotifyToken_(); if (!at) { Logger.log('niepolaczony'); return; }
+  const dv = JSON.parse(UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/devices', { headers: { Authorization: 'Bearer ' + at }, muteHttpExceptions: true }).getContentText()).devices || [];
+  Logger.log(dv.length ? dv.map(x => x.name + ' | ' + x.type + (x.is_active ? ' | aktywne' : '') + ' | glosnosc ' + x.volume_percent).join('\n') : 'brak urzadzen');
+}
 
 /* Komputer ON → Muzyka Poranna OFF. Płytka widzi, że gniazdko Shelly przy komputerze dostało prąd, i wysyła pc=on.
-   Raz dziennie i tylko, gdy tego dnia grała poranna muzyka: pauza Spotify (tylko jeśli nadal gra na Samsungu),
-   potem MacroDroid na Samsungu rozłącza głośnik (webhook „muzyka_off”, ten sam adres co SAMSUNG_HOOK, inna końcówka;
-   własny adres można podać we właściwości SAMSUNG_HOOK_OFF). */
+   Raz dziennie i tylko, gdy tego dnia grała poranna muzyka: pauza Spotify, jeśli nadal gra na soundbarze.
+   Przełączenie soundbara na HDMI robi skrypt na komputerze. */
 function pcOnMusicOff_(ss) {
   const pr = PropertiesService.getScriptProperties(), today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
   let m = null; try { m = JSON.parse(pr.getProperty('MUSIC_ON') || 'null'); } catch (e) { }
@@ -879,31 +892,88 @@ function pcOnMusicOff_(ss) {
       if (st && st.is_playing && st.device && st.device.id === m.id) {
         const pz = UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/pause?device_id=' + m.id, { method: 'put', headers: h, muteHttpExceptions: true });
         res += ', spotify pauza (' + pz.getResponseCode() + ')';
-      } else res += ', spotify juz nie gra na Samsungu';
+      } else res += ', spotify juz nie gra na soundbarze';
     }
   } catch (e) { res += ', spotify blad ' + e.message; }
-  const hook = musicOffHook_();
-  if (hook) {
-    try { Utilities.sleep(1500); const r = UrlFetchApp.fetch(hook, { muteHttpExceptions: true }); res += ', glosnik rozlaczony (' + r.getResponseCode() + ')'; }
-    catch (e) { res += ', macrodroid blad ' + e.message; }
-  }
   try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([new Date(), 'muzyka off: ' + res]); } catch (e) { }
   return res;
 }
-function musicOffHook_() {
-  const pr = PropertiesService.getScriptProperties(), own = pr.getProperty('SAMSUNG_HOOK_OFF');
-  if (own) return own;
-  const h = pr.getProperty('SAMSUNG_HOOK');
-  return h ? h.replace(/\/[^\/?]*(\?.*)?$/, '/muzyka_off') : null;
-}
-// Test z edytora: puść muzykę na Samsungu przez głośnik, wybierz testMuzykaOff i kliknij Uruchom.
+// Test z edytora: puść muzykę na soundbarze przez Spotify, wybierz testMuzykaOff i kliknij Uruchom.
 function testMuzykaOff() {
   const pr = PropertiesService.getScriptProperties(), at = spotifyToken_();
   let id = '';
   try { const st = JSON.parse(UrlFetchApp.fetch('https://api.spotify.com/v1/me/player', { headers: { Authorization: 'Bearer ' + at }, muteHttpExceptions: true }).getContentText() || '{}'); id = (st.device || {}).id || ''; } catch (e) { }
   pr.setProperty('MUSIC_ON', JSON.stringify({ d: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), id: id }));
-  Logger.log('webhook: ' + musicOffHook_());
   Logger.log(pcOnMusicOff_(SpreadsheetApp.getActiveSpreadsheet()));
+}
+
+/* Powrót do domu → muzyka (30.11). Skrót iOS „Dom powrót” (albo zapasowy po Wi-Fi, albo panel) wysyła e=in.
+   Tylko prawdziwy powrót (poprzednie zdarzenie to wyjście) i tylko 7:00–22:00 (sąsiedzi).
+   Jeśli Spotify gra w telefonie / słuchawkach, muzyka przechodzi na soundbar (ten sam utwór); inaczej poranna rotacja playlist. */
+function returnMusic_(ss, prev) {
+  const hr = Number(Utilities.formatDate(new Date(), TZ, 'H'));
+  let res;
+  if (!prev || prev.e !== 'out') res = 'pominiete (to nie powrot po wyjsciu)';
+  else if (hr < 7 || hr >= 22) res = 'pominiete (poza 7:00-22:00)';
+  else {
+    for (let i = 0; i < 3; i++) {
+      try { res = spotifyHere_(ss); } catch (e) { res = 'blad spotify: ' + e.message; }
+      if (res.indexOf('blad') !== 0 && res.indexOf('brak soundbara') !== 0) break;
+      Utilities.sleep(2500);
+    }
+  }
+  try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([new Date(), 'powrot, muzyka: ' + res]); } catch (e) {}
+  return res;
+}
+function spotifyHere_(ss) {
+  const at = spotifyToken_(); if (!at) return 'niepolaczony';
+  const h = { Authorization: 'Bearer ' + at }, re = spotifyBarRe_();
+  const r = UrlFetchApp.fetch('https://api.spotify.com/v1/me/player', { headers: h, muteHttpExceptions: true });
+  const st = r.getResponseCode() === 200 ? JSON.parse(r.getContentText()) : null;
+  if (st && st.is_playing && st.device && re.test(st.device.name)) return 'juz gra na soundbarze';
+  if (!(st && st.is_playing && st.device)) {
+    const p = spotifyPlay_(ss, true);
+    return p.indexOf('gra na') === 0 ? p : 'blad: ' + p;
+  }
+  // gra gdzie indziej (telefon, słuchawki): przenieś na soundbar
+  const dv = JSON.parse(UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/devices', { headers: h, muteHttpExceptions: true }).getContentText()).devices || [];
+  const d = dv.filter(x => re.test(x.name))[0];
+  if (!d) return 'brak soundbara (' + dv.map(x => x.name).join(', ') + ')';
+  const vol = Number(PropertiesService.getScriptProperties().getProperty('SPOTIFY_VOL') || 20);
+  const setVol = () => UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/volume?volume_percent=' + vol + '&device_id=' + d.id, { method: 'put', headers: h, muteHttpExceptions: true });
+  setVol();
+  const t = UrlFetchApp.fetch('https://api.spotify.com/v1/me/player', { method: 'put', headers: h, muteHttpExceptions: true,
+    contentType: 'application/json', payload: JSON.stringify({ device_ids: [d.id], play: true }) });
+  if (t.getResponseCode() >= 300) return 'blad przeniesienia (' + t.getResponseCode() + ')';
+  Utilities.sleep(800); setVol();
+  PropertiesService.getScriptProperties().setProperty('MUSIC_ON', JSON.stringify({ d: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), id: d.id }));
+  return 'przeniesione z ' + st.device.name + ' na ' + d.name + ', glosnosc ' + vol;
+}
+// Pauza Spotify, jeśli gra na soundbarze. Zwraca opis do logu.
+function spotifyPauseBar_() {
+  const at = spotifyToken_(); if (!at) return 'niepolaczony';
+  const h = { Authorization: 'Bearer ' + at }, re = spotifyBarRe_();
+  const r = UrlFetchApp.fetch('https://api.spotify.com/v1/me/player', { headers: h, muteHttpExceptions: true });
+  const st = r.getResponseCode() === 200 ? JSON.parse(r.getContentText()) : null;
+  if (!(st && st.is_playing && st.device && re.test(st.device.name))) return null; // nic nie gra na soundbarze
+  const pz = UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/pause?device_id=' + st.device.id, { method: 'put', headers: h, muteHttpExceptions: true });
+  return 'pauza (' + pz.getResponseCode() + ')';
+}
+/* Tryb czytania / noc → pauza muzyki (30.11). Płytka wysyła stan przy synchronizacji: nl = lampka nocna, a = sen.
+   Lampka zapalona albo zgaszona 21:00–4:00 (czytanie / sen; płytka 1.0.188+ synchronizuje się wtedy od razu) albo początek snu,
+   a na soundbarze gra Spotify → pauza. */
+function readingMusicOff_(ss, p) {
+  if (!p.st) return null;
+  let nw = null, old = null;
+  try { nw = JSON.parse(p.st); old = JSON.parse(PropertiesService.getScriptProperties().getProperty('ESP_STATE') || 'null'); } catch (e) { return null; }
+  if (!nw || !old) return null;
+  const hr = Number(Utilities.formatDate(new Date(), TZ, 'H')), eve = hr >= 21 || hr < 4;
+  const why = (eve && nw.nl && !old.nl) ? 'czytanie' : ((eve && old.nl && !nw.nl) || (nw.a && !old.a)) ? 'noc' : null;
+  if (!why) return null;
+  let res = null;
+  for (let i = 0; i < 3; i++) { try { res = spotifyPauseBar_(); break; } catch (e) { res = 'blad ' + e.message; Utilities.sleep(2000); } }
+  if (res) try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([new Date(), 'muzyka (' + why + '): ' + res]); } catch (e) {}
+  return res;
 }
 
 /* Pobudka z wagi: jeśli rano (4-13) ważę się, a telefon wciąż leży na ładowarce od nocy, to ważenie liczy się jak zdjęcie telefonu
@@ -918,11 +988,9 @@ function scaleWake_(ss, src) {
   if (last[0].getTime() < d0 - 6 * 36e5 || last[0].getTime() >= d0 + 4 * 36e5) return false; // odłożony na noc (wczoraj od 18:00 do 4:00)
   log.appendRow([now, 'zdjęty', src || 'waga']);
   try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([now, 'pobudka z ' + (src === 'lazienka' ? 'lazienki (ruch w trakcie budzenia)' : 'wagi') + ' (telefon jeszcze na ladowarce)']); } catch (e) {}
-  // muzyka od razu (Samsung łączy głośnik, Spotify gra playlistę), żeby ruszyła zaraz po zejściu z wagi
+  // muzyka od razu (soundbar przez Spotify), żeby ruszyła zaraz po zejściu z wagi
   try {
-    const hook = PropertiesService.getScriptProperties().getProperty('SAMSUNG_HOOK');
-    if (hook) UrlFetchApp.fetch(hook, { muteHttpExceptions: true });
-    if (spotifyPlay_(ss).indexOf('gra na') === 0) PropertiesService.getScriptProperties().setProperty('MUSIC_DONE', today);
+    if (morningMusic_(ss).indexOf('gra na') >= 0) PropertiesService.getScriptProperties().setProperty('MUSIC_DONE', today);
   } catch (e) {}
   // zapis snu w osobnym przebiegu, żeby płytka nie czekała
   ScriptApp.newTrigger('pobudkaZWagi').timeBased().after(1000).create();
@@ -952,10 +1020,13 @@ function domLogCleanup_(lg) {
 function awayEvent_(ss, e) {
   e = String(e || '').toLowerCase(); if (e !== 'out' && e !== 'in') return { ok: false, error: 'e=out albo e=in' };
   const t = Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss");
+  let prev = null; try { prev = JSON.parse(PropertiesService.getScriptProperties().getProperty('AWAY_LAST') || 'null'); } catch (x) {}
   PropertiesService.getScriptProperties().setProperty('AWAY_LAST', JSON.stringify({ e: e, t: t }));
   const lg = ss.getSheetByName('Dom');
   if (lg) lg.appendRow([new Date(), e === 'out' ? 'telefon: dalej niz 1,5 km od domu' : 'telefon: z powrotem blisko domu']);
-  return { ok: true, e: e, t: t };
+  const out = { ok: true, e: e, t: t };
+  if (e === 'in') { try { out.muzyka = returnMusic_(ss, prev); } catch (x) { out.muzyka = 'blad: ' + x.message; } }
+  return out;
 }
 
 // 27.11: płytka w połowie budzenia światłem otwiera zasłony; ich start = godzina pobudki w aplikacji (budzi mnie ich dźwięk).
@@ -1012,6 +1083,7 @@ function espSync_(ss, p) {
   // ostatnie wejście na siłownię (robot rusza od razu, bez czekania 30 min)
   try { const g = gymRecent_(ss).filter(x => x.e === 'in').pop(); if (g) out.gym = { t: Utilities.formatDate(new Date(g.t), TZ, "yyyy-MM-dd'T'HH:mm:ss") }; } catch (e) { }
   try { const tz = outdoorTemp_(); if (tz !== null) out.tout = tz; } catch (e) { } // temperatura na zewnątrz (26.11)
+  try { const mc = readingMusicOff_(ss, p); if (mc) out.muzyka_czytanie = mc; } catch (e) { } // przed espPanel_ (porównuje ze starym stanem)
   try { Object.assign(out, espPanel_(ss, p)); } catch (e) { } // panel domu: stan płytki i polecenia (Panel.gs)
   // jednorazowe polecenie dla płytki (np. z funkcji testBudzenia), oddawane przy najbliższej synchronizacji
   const pr = PropertiesService.getScriptProperties(), cmd = pr.getProperty('ESP_CMD');

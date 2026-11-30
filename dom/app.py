@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.187'
+VERSION = '1.0.188'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1546,6 +1546,7 @@ def nl_event(on):
             for ip in bips[1:]:
                 ws_send(ip, {'state': False})
             log('lazienka: tryb nocny (jedna zarowka)')
+        NOW[0] = True  # 30.11: od razu synchronizacja, arkusz pauzuje muzykę na soundbarze (tryb czytania)
         return
     # zgaszona 21:00-4:00 = idę spać
     state['ln_t'] = time.time()
