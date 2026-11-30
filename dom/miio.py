@@ -33,6 +33,9 @@ class Device:
         self.stamp_at = 0
         self.mid = 0
         self.fail = 0
+        self.find_did = None  # ID urządzenia z config.json („did”): pozwala znaleźć je po zmianie IP
+        self.find_at = 0
+        self.moved = None
 
     def _sock(self, timeout=2):
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -44,11 +47,45 @@ class Device:
         try:
             s.sendto(b'\x21\x31\x00\x20' + b'\xff' * 28, (self.ip, 54321))
             d = s.recv(1024)
-        finally:
+        except OSError:
             s.close()
+            d = self._find()  # 30.11: urządzenie bez stałego IP (router ma komplet rezerwacji): szukamy go po ID
+            if d is None:
+                raise
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
         self.did = struct.unpack('>I', d[8:12])[0]
         self.stamp = struct.unpack('>I', d[12:16])[0]
         self.stamp_at = time.time()
+
+    def _find(self):
+        # rozgłoszenie hello w całej sieci, odpowiedź z naszym ID urządzenia = nowy adres IP
+        if not self.find_did or time.time() - self.find_at < 300:
+            return None
+        self.find_at = time.time()
+        s = self._sock(1)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            s.sendto(b'\x21\x31\x00\x20' + b'\xff' * 28, ('255.255.255.255', 54321))
+            end = time.time() + 3
+            while time.time() < end:
+                try:
+                    d, addr = s.recvfrom(1024)
+                except OSError:
+                    continue
+                if len(d) >= 16 and struct.unpack('>I', d[8:12])[0] == self.find_did:
+                    if addr[0] != self.ip:
+                        self.moved = (self.ip, addr[0])
+                        self.ip = addr[0]
+                    return d
+        except Exception:
+            pass
+        finally:
+            s.close()
+        return None
 
     def send(self, method, params):
         if self.did is None or time.time() - self.stamp_at > 120:

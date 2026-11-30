@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.185'
+VERSION = '1.0.186'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1538,6 +1538,7 @@ def nl_event(on):
         # salon cicho już w trybie czytania (jak w nocy)
         dev_set('salon_hum', 'sh_mode', 1, 'salon nawilzacz tryb nocny (czytanie)')
         dev_set('salon_pur', 'sp_mode', 3, 'salon oczyszczacz tryb nocny (czytanie)')
+        dev_set('bed_pur', 'bp_mode', 1, 'sypialnia oczyszczacz tryb nocny (czytanie)')  # 30.11: cicho, off dopiero na noc
         # łazienka od razu nocna: jeśli świeci, zostaje jedna żarówka 2700 K 15%
         bips = sorted(room_ips('bath'))
         lit = [x['ip'] for mac, x in ws_present().items() if room_of(mac) == 'bath' and x['p'].get('state')]
@@ -1846,6 +1847,7 @@ P = {
     'sp_fan': (2, 5),                                # bieg w trybie ręcznym: 0 = 1, 1 = 2, 2 = 3
     'bh_mode': (2, 5),                               # sypialnia deerma jsq2w: 1 poziom 1, 2 poziom 2, 3 poziom 3, 4 stała wilgotność
     'bh_rh': (3, 1),                                 # sypialnia: wilgotność z czujnika nawilżacza
+    'bp_mode': (2, 4),                               # sypialnia oczyszczacz 4 Compact (xiaomi.airp.cpa4): 0 auto, 1 nocny, 2 ulubiony
 }
 
 
@@ -1854,7 +1856,11 @@ def dev_get(name, keys):
     if not d:
         return [None] * len(keys)
     try:
-        return d.get([P[k] for k in keys])
+        r = d.get([P[k] for k in keys])
+        if d.moved:
+            log('%s: nowy adres IP %s (byl %s)' % (name, d.moved[1], d.moved[0]))
+            d.moved = None
+        return r
     except Exception as e:
         if d.fail in (3, 30):
             log('%s nie odpowiada (%s)' % (name, e))
@@ -1945,7 +1951,7 @@ def bthome(addr, p):
 win_seen = {}  # mac -> ostatnio zalogowany stan
 DOOR_Q = []    # zmiany drzwi sypialni zebrane z Bluetooth, przetwarzane po kolei
 WIN_ROOM = {'F4:01:CC:22:2E:77': 's', 'F4:01:CC:1B:C2:E8': 'b'}  # s = salon, b = sypialnia
-ROOM_DEV = {'s': ('salon_hum', 'salon_pur'), 'b': ('bed_hum',)}
+ROOM_DEV = {'s': ('salon_hum', 'salon_pur'), 'b': ('bed_hum', 'bed_pur')}
 ROOM_TRV = {'s': 'salon', 'b': 'bed'}
 ROOM_NAME = {'s': 'salon', 'b': 'sypialnia'}
 ROOM_COLD = {'s': 5, 'b': 4}
@@ -2036,6 +2042,17 @@ def hum_on(name, room, why):
     on, = dev_get(name, ['on'])
     if not on:
         dev_set(name, 'on', True, why)
+
+
+def bed_pur_day(why):
+    # 30.11: oczyszczacz w sypialni (4 Compact) na auto, własnym czujnikiem; nie przy otwartym oknie, nie w nocy
+    if air('b') or not dev.get('bed_pur'):
+        return
+    on, mode = dev_get('bed_pur', ['on', 'bp_mode'])
+    if not on:
+        dev_set('bed_pur', 'on', True, why)
+    if mode != 0:
+        dev_set('bed_pur', 'bp_mode', 0)
 
 
 def trv_plan(room):
@@ -3174,7 +3191,7 @@ def tick_rules(sync, q):
                 log('wyjscie z domu: zarowki off, potem wszystko off, grzejniki %s' % PLAN['away_temp'])
                 aroma('s', False, 'wyjscie')
                 aroma('b', False, 'wyjscie')
-                for d in ('bed_hum', 'salon_hum', 'salon_pur'):
+                for d in ('bed_hum', 'salon_hum', 'salon_pur', 'bed_pur'):
                     dev_set(d, 'on', False)
             elif not asleep:
                 # dawne rutyny „Powrót do domu Pon-Pt”, „DOM Weekend ON” i „Światło Wieczór”, bez ich okienek godzinowych
@@ -3193,6 +3210,7 @@ def tick_rules(sync, q):
                     plug_set(PLAN['kitchen_led'], False, 'kitchen_led off (wieczor)')
                 hum_on('salon_hum', 's', None)
                 hum_on('salon_pur', 's', None)
+                bed_pur_day('powrot: sypialnia oczyszczacz on (auto)')  # 30.11: sypialnia czyści cały dzień, gdy jestem w domu
                 aroma('s', True, 'powrot')
                 if bed_ok:
                     hum_on('bed_hum', 'b', None)
@@ -3239,6 +3257,7 @@ def tick_rules(sync, q):
             state['wl'] = None
             log('lampka sypialnia off' if wiz({'state': False}) is not None else 'lampka sypialnia nie odpowiada (%s)' % state.get('wiz_err'))
         dev_set('bed_hum', 'on', False, 'sypialnia nawilzacz off')
+        dev_set('bed_pur', 'on', False, 'sypialnia oczyszczacz off (noc)')  # 30.11: przy pracującym sprzęcie nie zasnę
         aroma('s', False, 'noc')
         aroma('b', False, 'noc')
         # salon na noc: nawilżacz i oczyszczacz zostają włączone, ale w trybie nocnym (cicho)
@@ -3335,6 +3354,7 @@ def tick_rules(sync, q):
             dev_set('salon_hum', 'sh_target', PLAN['rh_target'])
         dev_set('salon_pur', 'on', True)
         dev_set('salon_pur', 'sp_mode', 0, 'rano: salon oczyszczacz tryb dzienny')  # bieg ustawi reguła wg Qingpinga
+        bed_pur_day('rano: sypialnia oczyszczacz on (auto)')  # 30.11: wychodzę z sypialni, czyści do wieczora
         if not AR['s'].get('want'):
             aroma('s', True, 'wstalem')  # bez budzenia światłem: biuro rusza przy wstaniu
         aroma('b', False, 'wstalem (w dzien sypialnia bez zapachu)')
@@ -3501,10 +3521,12 @@ def setup():
     with open('config.json') as f:
         cfg = json.load(f)
     PLAN.update(cfg.get('plan', {}))
-    for name in ('qingping', 'salon_hum', 'salon_pur', 'bed_hum', 'robot'):
+    for name in ('qingping', 'salon_hum', 'salon_pur', 'bed_hum', 'bed_pur', 'robot'):
         d = cfg.get('devices', {}).get(name)
         if d and d.get('ip') and d.get('token') and len(d['token']) == 32:
             dev[name] = Device(d['ip'], d['token'], name)
+            if d.get('did'):
+                dev[name].find_did = int(d['did'])
     try:
         rc = {1: 'zasilanie', 2: 'reset', 3: 'straznik', 4: 'uspienie', 5: 'programowy'}.get(machine.reset_cause(), str(machine.reset_cause()))
     except Exception:
@@ -3540,6 +3562,12 @@ def setup():
             log('robot ok (model %s, fw %s)' % (info.get('model'), info.get('fw_ver')))
         except Exception as e:
             log('robot nie odpowiada (%s)' % e)
+    if dev.get('bed_pur'):
+        try:
+            info = dev['bed_pur'].call('miIO.info', [], 1) or {}
+            log('sypialnia oczyszczacz ok (model %s)' % info.get('model'))
+        except Exception as e:
+            log('sypialnia oczyszczacz nie odpowiada (%s)' % e)
     if not state.get('pur_model') and dev.get('salon_pur'):
         try:
             state['pur_model'] = (dev['salon_pur'].call('miIO.info', [], 1) or {}).get('model')
@@ -3552,7 +3580,7 @@ def setup():
 # Co 2 min płytka zapisuje stan urządzeń zasilanych z gniazdka (snap.json). Gdy płytka wstaje po braku prądu
 # (nie po aktualizacji ani restarcie), po 60 s przywraca ten stan: co było włączone, włącza w tym samym trybie,
 # co było wyłączone, wyłącza. Głowice grzejników i robot mają baterie, więc ich to nie dotyczy.
-SNAP_DEV = {'salon_hum': ('on', 'sh_mode', 'sh_target'), 'salon_pur': ('on', 'sp_mode', 'sp_fan'), 'bed_hum': ('on', 'bh_mode')}
+SNAP_DEV = {'salon_hum': ('on', 'sh_mode', 'sh_target'), 'salon_pur': ('on', 'sp_mode', 'sp_fan'), 'bed_hum': ('on', 'bh_mode'), 'bed_pur': ('on', 'bp_mode')}
 SNAP = {'t': 0, 'boot_rc': None, 'restore_at': 0, 'js': None}
 
 
