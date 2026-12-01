@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.188'
+VERSION = '1.0.189'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -32,8 +32,9 @@ PLAN = {
     'aroma_eve_s': 1,       # biuro/salon wieczorem od 19:00 (wtedy jestem już raczej w sypialni)
     'aroma_lvl_b': 2,       # sypialnia wieczorem od 18:00 (mała, zapach szybko się kumuluje)
     'aroma_wake_b': 3,      # sypialnia przy budzeniu światłem (do wstania)
-    'aroma_pm_hi': 35,      # 29.11: biuro/salon, PM2.5 z Qingpinga powyżej: dyfuzor przerwa
-    'aroma_pm_lo': 20,      # ... poniżej: wraca (sypialnia bez limitu, nie ma czujnika i ma pachnieć)
+    'aroma_pm_hi': 35,      # 01.12: biuro/salon, średnia PM2.5 z 10 min (Qingping) powyżej: dyfuzor na najrzadszy poziom
+    'aroma_pm_lo': 20,      # ... poniżej: wraca normalny poziom (bez wyłączania: przełącznik ON/OFF rozjeżdżał stan)
+    'aroma_pm_lvl': 1,      # poziom przy wysokim PM (1 = co 6 min)
     'salon_day': 23.0,      # salon w dzień (wg Qingpinga; od 22.11 23°C, bo zimno)
     'salon_night': 18.0,    # salon w nocy (po odłożeniu telefonu)
     'bed_day': 17.0,        # sypialnia w dzień (tylko ochrona przed wychłodzeniem)
@@ -1949,6 +1950,7 @@ def bthome(addr, p):
 
 
 win_seen = {}  # mac -> ostatnio zalogowany stan
+PMH = []       # 01.12: PM2.5 z Qingpinga z ostatnich 10 min (średnia dla dyfuzora)
 DOOR_Q = []    # zmiany drzwi sypialni zebrane z Bluetooth, przetwarzane po kolei
 WIN_ROOM = {'F4:01:CC:22:2E:77': 's', 'F4:01:CC:1B:C2:E8': 'b'}  # s = salon, b = sypialnia
 ROOM_DEV = {'s': ('salon_hum', 'salon_pur'), 'b': ('bed_hum', 'bed_pur')}
@@ -2612,6 +2614,8 @@ def aroma_retry_tick():
 def aroma_level(r):
     """Poziom wg pory (28.11): biuro L3 w dzień, L1 od 19:00; sypialnia L3 przy budzeniu, L2 wieczorem."""
     if r == 's':
+        if state.get('aroma_pm'):
+            return PLAN.get('aroma_pm_lvl', 1)
         if mins() >= PLAN.get('eve_from', 1140):
             return PLAN.get('aroma_eve_s', 1)
         return PLAN.get('aroma_pc_s', 2) if PC.get('on') else PLAN.get('aroma_lvl_s', 3)
@@ -2624,12 +2628,8 @@ def aroma(r, on, why='', lvl=None):
     if not PLAN.get('aroma'):
         return
     a = AR[r]
-    if r == 's':
-        if on and state.get('aroma_pm') and why != 'panel':
-            log('dyfuzor %s on czeka, az PM2.5 spadnie%s' % (ROOM_NAME[r], (', ' + why) if why else ''))
-            return  # przerwa z powodu PM: wróci sam, gdy powietrze się oczyści
-        if not on or why == 'panel':
-            state['aroma_pm'] = False  # noc, wyjście, okno albo ręcznie z panelu: koniec przerwy PM
+    if r == 's' and on and state.get('aroma_pm'):
+        lvl = PLAN.get('aroma_pm_lvl', 1)  # 01.12: przy wysokim PM włącza się, ale na najrzadszy poziom
     rec = air(r) if on else None
     if rec:  # 28.11: okno otwarte, włączy się dopiero po zamknięciu
         rec = dict(rec)
@@ -2655,7 +2655,10 @@ def aroma(r, on, why='', lvl=None):
 def aroma_set_lvl(r, l, why=''):
     """Zmiana poziomu dyfuzora, który już chodzi (np. biuro o 19:00 na L1)."""
     a = AR[r]
-    if not PLAN.get('aroma') or not a.get('want') or a.get('lvl_want') == l:
+    if r == 's' and state.get('aroma_pm') and 'PM' not in why:
+        l = PLAN.get('aroma_pm_lvl', 1)  # wysoki PM: zostaje najrzadszy poziom, póki powietrze się nie oczyści
+    running = a.get('want') or (a.get('want') is None and a.get('on'))  # po restarcie: stan zgłoszony przez płytkę
+    if not PLAN.get('aroma') or not running or a.get('lvl_want') == l:
         return
     a['lvl_want'] = l
     aroma_send(r, {'c': 'level', 'l': l})
@@ -3436,16 +3439,21 @@ def tick_rules(sync, q):
                 if ok and dev_set('salon_pur', 'sp_fan', want - 1, 'salon oczyszczacz bieg %d (PM2.5 %d)' % (want, pm25)):
                     state['pur_lvl_at'] = time.time()
 
-    # --- 29.11: dyfuzor w biurze/salonie trzyma PM2.5 w ryzach: > 35 przerwa, < 20 wraca ---
+    # --- 01.12: dyfuzor w biurze/salonie a PM2.5 (średnia z 10 min, nie chwilowy skok po psiknięciu) ---
+    # wysoko: najrzadszy poziom (co 6 min), nisko: normalny poziom. Nigdy nie wyłącza: ON/OFF to przełącznik
+    # i 20 przełączeń dziennie rozjeżdżało stan (29.11-01.12 dyfuzor stał wyłączony większość dnia).
     if pm25 is not None and PLAN.get('aroma'):
-        a = AR['s']
-        running = a.get('want') or (a.get('want') is None and a.get('on'))  # po restarcie: stan zgłoszony przez płytkę dyfuzora
-        if running and pm25 > PLAN['aroma_pm_hi']:
-            aroma('s', False, 'PM2.5 %d, przerwa' % pm25)
-            state['aroma_pm'] = True  # ustawiamy po aroma(), bo każde inne wyłączenie kasuje przerwę
-        elif state.get('aroma_pm') and pm25 < PLAN['aroma_pm_lo'] and not asleep and not state.get('away') and not air('s'):
+        now = time.time()
+        PMH.append((now, pm25))
+        while PMH and now - PMH[0][0] > 600:
+            PMH.pop(0)
+        avg = sum(v for _, v in PMH) / len(PMH)
+        if len(PMH) >= 3 and not state.get('aroma_pm') and avg > PLAN['aroma_pm_hi']:
+            state['aroma_pm'] = True
+            aroma_set_lvl('s', PLAN.get('aroma_pm_lvl', 1), 'PM2.5 srednio %d, rzadziej' % avg)
+        elif state.get('aroma_pm') and avg < PLAN['aroma_pm_lo']:
             state['aroma_pm'] = False
-            aroma('s', True, 'PM2.5 %d, wracam' % pm25)
+            aroma_set_lvl('s', aroma_level('s'), 'PM2.5 srednio %d, normalnie' % avg)
 
     # --- sypialnia: nawilżacz sam przestrzeliwuje cel, więc pilnuje go płytka (jego własny czujnik) ---
     # włączony przeze mnie lub przez Google Home: przy >= 55% pauza (off), przy <= 47% z powrotem on (tylko gdy jestem w domu).
