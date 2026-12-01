@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.201'
+VERSION = '1.0.202'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1899,6 +1899,7 @@ P = {
     'bh_rh': (3, 1),                                 # sypialnia: wilgotność z czujnika nawilżacza
     'bp_mode': (2, 4),                               # sypialnia oczyszczacz 4 Compact (xiaomi.airp.cpa4): 0 auto, 1 nocny, 2 ulubiony
     'bp_pm': (3, 4),                                 # sypialnia: PM2.5 z czujnika oczyszczacza
+    'bp_fav': (9, 11),                               # sypialnia: obroty w trybie ulubionym, 0-14
 }
 
 
@@ -3671,6 +3672,19 @@ def tick_rules(sync, q):
             elif state.get('aroma_pm_b') and avg < PLAN['aroma_pm_lo']:
                 state['aroma_pm_b'] = False
                 aroma_set_lvl('b', aroma_level('b'), 'PM2.5 sypialnia srednio %d, normalnie' % avg)
+
+    # --- 01.12: tryb czytania: oczyszczacz w sypialni nie na maksa (za głośno i wyciąga zapach z dyfuzora) ---
+    # zamiast auto tryb ulubiony z ograniczonymi obrotami: nisko, przy wyższym PM2.5 średnio, nigdy wysoko
+    if nl_eve_on() and not asleep and not air('b') and dev.get('bed_pur') and time.time() - state.get('bpr_chk', 0) > 60:
+        state['bpr_chk'] = time.time()
+        on, mode, fav, bpm = dev_get('bed_pur', ['on', 'bp_mode', 'bp_fav', 'bp_pm'])
+        if on:
+            lo, mid = PLAN.get('bp_read_lo', 3), PLAN.get('bp_read_mid', 7)
+            want = mid if (bpm is not None and (bpm > PLAN.get('bp_read_pm', 25) or (fav == mid and bpm > PLAN.get('bp_read_pm', 25) - 8))) else lo
+            if mode != 2:
+                dev_set('bed_pur', 'bp_mode', 2, 'czytanie: sypialnia oczyszczacz ciszej (bez maksa)')
+            if fav != want and dev_set('bed_pur', 'bp_fav', want):
+                log('czytanie: sypialnia oczyszczacz obroty %s (PM2.5 %s)' % ('srednie' if want == mid else 'niskie', bpm))
 
     # --- sypialnia: nawilżacz sam przestrzeliwuje cel, więc pilnuje go płytka (jego własny czujnik) ---
     # włączony przeze mnie lub przez Google Home: przy >= 55% pauza (off), przy <= 47% z powrotem on (tylko gdy jestem w domu).
