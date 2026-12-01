@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.192'
+VERSION = '1.0.193'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -269,15 +269,16 @@ def plug_set(ip, on, label):
     return False
 
 
-def plug_power(ip):
-    """Moc chwilowa gniazdka Shelly w W (None, gdy brak odpowiedzi)."""
+def plug_status(ip):
+    """Gniazdko Shelly: (czy daje prąd, moc chwilowa W) albo None, gdy brak odpowiedzi."""
     if not ip:
         return None
     try:
         gc.collect()
         r = requests.get('http://%s/rpc/Switch.GetStatus?id=0' % ip, timeout=3)
         try:
-            return r.json().get('apower')
+            d = r.json()
+            return d.get('output'), d.get('apower')
         finally:
             r.close()
     except Exception:
@@ -511,7 +512,8 @@ def panel_state():
               state.get('trv_salon') or TTGT.get('salon') or (room_temp('s', None) and TTGT.get('salon'))],
         'b': [room_temp('b', None), state.get('trv_bed') or TTGT.get('bed')],  # sypialnia: odczyt z głowicy najwyżej co 5 min
         'rh': q[0], 'pm': q[1], 'co2': q[3], 'm': [k for k in MAN],
-        'ar': {r: [1 if AR[r].get('on') else 0, AR[r].get('lvl'), int(time.time() - AR[r]['seen']) if AR[r].get('seen') else None] for r in AR},
+        'ar': {r: [1 if AR[r].get('on') else 0, AR[r].get('lvl'), int(time.time() - AR[r]['seen']) if AR[r].get('seen') else None,
+                   AR[r].get('w'), AR[r].get('pwr')] for r in AR},
     }
     lamps = {}
     for key in ('lamp_salon', 'kitchen_led', 'desk_light'):
@@ -2594,7 +2596,7 @@ def aroma_packet(p, ip):
     if p[:2] == b'AA' and pd and d.get('id') == pd['c'].get('id'):
         log('dyfuzor %s: %s odebrane przez plytke (proba %d, wifi %s dBm)' % (ROOM_NAME[r], pd['c'].get('c'), pd['n'], d.get('rssi')))
         a['pend'] = None
-    if p[:2] == b'AH' and a.get('want') is not None and bool(a['on']) != a['want'] \
+    if p[:2] == b'AH' and a.get('want') is not None and bool(a['on']) != a['want'] and not a.get('on_at') \
             and time.time() - a.get('sent', 0) > 50:
         aroma_send(r, {'c': 'on', 'l': a.get('lvl_want') or aroma_level(r)} if a['want'] else {'c': 'off'})
 
@@ -2621,16 +2623,36 @@ def aroma_retry_tick():
     """Słaby Wi-Fi gubi pojedyncze pakiety: bez potwierdzenia od płytki dyfuzora wysyłamy to samo (to samo id) do 4 razy."""
     for r in AR:
         a = AR[r]
-        if a.get('on_at') and time.time() >= a['on_at'] and not a.get('pend'):
-            a['on_at'] = None
-            if a.get('want'):
-                aroma_send(r, {'c': 'on', 'l': a.get('lvl_want') or aroma_level(r)})  # prąd jest, dyfuzor stoi: ON/OFF go włącza
-                a['chk_at'] = time.time() + 45
-        if a.get('chk_at') and time.time() >= a['chk_at']:
+        ip = PLAN.get('aroma_plug', {}).get(r)
+        now = time.time()
+        if a.get('on_at') and now >= a['on_at'] and not a.get('pend') and now - a.get('chk_t', 0) > 3:
+            a['chk_t'] = now
+            if not a.get('want'):
+                a['on_at'] = None
+            elif now - a['pwr_t'] > 180:
+                a['on_at'] = None
+                log('dyfuzor %s: brak wlaczenia po 3 min (gniazdko albo plytka nie odpowiada)' % ROOM_NAME[r])
+            else:
+                st = plug_status(ip)
+                if st and st[0] is not True:
+                    plug_set(ip, True, 'dyfuzor %s: prad on (ponownie, gniazdko nie potwierdzilo)' % ROOM_NAME[r])
+                elif st and (a.get('seen') or 0) > a['pwr_t']:
+                    a['on_at'] = None
+                    aroma_send(r, {'c': 'on', 'l': a.get('lvl_want') or aroma_level(r)})  # prąd potwierdzony, płytka żyje
+                    log('dyfuzor %s: gniazdko potwierdzilo prad (%.1f W), wysylam ON/OFF' % (ROOM_NAME[r], st[1] or 0))
+                    a['chk_at'] = now + 45
+        if a.get('chk_at') and now >= a['chk_at']:
             a['chk_at'] = None
-            w = plug_power(PLAN.get('aroma_plug', {}).get(r))
-            if w is not None:
-                log('dyfuzor %s: pobor %.2f W (45 s po wlaczeniu)' % (ROOM_NAME[r], w))
+            st = plug_status(ip)
+            if st:
+                a['w'] = st[1]
+                log('dyfuzor %s: pobor %.2f W (45 s po wlaczeniu)' % (ROOM_NAME[r], st[1] or 0))
+        if ip and now - a.get('w_t', 0) > 60 and not a.get('on_at'):
+            a['w_t'] = now  # co minutę pobór do panelu (i do nauki, ile pobiera, gdy chodzi)
+            st = plug_status(ip)
+            if st:
+                a['w'] = st[1] if st[0] else 0
+                a['pwr'] = st[0]
         pd = a.get('pend')
         if not pd or time.time() - pd['t'] < 2.5:  # 'on' trwa ok. 2 s (włączenie + poziom)
             continue
@@ -2704,11 +2726,14 @@ def aroma(r, on, why='', lvl=None, force=False):
             return
         if LSW.get(ip, (None,))[0] is not False:
             plug_set(ip, False, 'dyfuzor %s: prad off' % ROOM_NAME[r])
-        aroma_send(r, {'c': 'sync', 'v': False})  # płytka wie, że dyfuzor stoi
         a['on_at'] = None
         if on:
+            # podczerwień dopiero gdy: gniazdko potwierdzi prąd (Switch.GetStatus), minęły 4 s
+            # i płytka dyfuzora odezwała się po podaniu prądu (gdyby wisiała na tym samym gniazdku, najpierw musi wstać)
             plug_set(ip, True, 'dyfuzor %s: prad on' % ROOM_NAME[r])
-            a['on_at'] = time.time() + 4  # ON/OFF z podczerwieni wyśle aroma_retry_tick
+            a['pwr_t'] = time.time()
+            a['on_at'] = time.time() + 4
+        aroma_send(r, {'c': 'sync', 'v': False})  # płytka wie, że dyfuzor stoi (odpowiedź = płytka żyje)
         log('dyfuzor %s %s%s%s' % (ROOM_NAME[r], ('on L%d' % a['lvl_want']) if on else 'off (bez pradu)',
                                    ' (wymuszone)' if force else '', (', ' + why) if why else ''))
         return
