@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.196'
+VERSION = '1.0.197'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -40,7 +40,7 @@ PLAN = {
     'aroma_pm_lo': 20,      # ... poniżej: wraca normalny poziom (bez wyłączania: przełącznik ON/OFF rozjeżdżał stan)
     'aroma_pm_lvl': 1,      # poziom przy wysokim PM (1 = co 6 min)
     'aroma_b_pc_off': 900,  # sypialnia w dzień włącza się po 15 min bez komputera (krótki restart komputera nic nie zmienia)
-    'aroma_boot': 10,       # s od potwierdzenia prądu do ON/OFF z podczerwieni (dyfuzor musi wstać)
+    'aroma_boot': 20,       # s od potwierdzenia prądu do ON/OFF z podczerwieni (dyfuzor musi wstać)
     'salon_day': 23.0,      # salon w dzień (wg Qingpinga; od 22.11 23°C, bo zimno)
     'salon_night': 18.0,    # salon w nocy (po odłożeniu telefonu)
     'bed_day': 17.0,        # sypialnia w dzień (tylko ochrona przed wychłodzeniem)
@@ -2758,7 +2758,7 @@ def aroma(r, on, why='', lvl=None, force=False):
             # i płytka dyfuzora odezwała się po podaniu prądu (gdyby wisiała na tym samym gniazdku, najpierw musi wstać)
             plug_set(ip, True, 'dyfuzor %s: prad on' % ROOM_NAME[r])
             a['pwr_t'] = time.time()
-            a['on_at'] = time.time() + PLAN.get('aroma_boot', 10)  # 01.12: dyfuzor po podaniu prądu miga diodą kilka s, dopiero potem słucha
+            a['on_at'] = time.time() + PLAN.get('aroma_boot', 20)  # 01.12: dyfuzor po podaniu prądu miga diodą kilka s, dopiero potem słucha
         aroma_send(r, {'c': 'sync', 'v': False})  # płytka wie, że dyfuzor stoi (odpowiedź = płytka żyje)
         log('dyfuzor %s %s%s%s' % (ROOM_NAME[r], ('on L%d' % a['lvl_want']) if on else 'off (bez pradu)',
                                    ' (wymuszone)' if force else '', (', ' + why) if why else ''))
