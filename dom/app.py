@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.199'
+VERSION = '1.0.200'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -2714,7 +2714,7 @@ def aroma_retry_tick():
                         aroma(r, True, 'brak psikniecia', force=True)
                     elif n == 3:
                         a['fix_n'] = 4
-                        log('dyfuzor %s: 3 ponowienia bez psikniecia: pusta butelka albo nadajnik IR' % ROOM_NAME[r])
+                        log('dyfuzor %s: 3 ponowienia bez psikniecia: nadajnik IR albo dyfuzor nie reaguje' % ROOM_NAME[r])
         pd = a.get('pend')
         if not pd or time.time() - pd['t'] < 2.5:  # 'on' trwa ok. 2 s (włączenie + poziom)
             continue
