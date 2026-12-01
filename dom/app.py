@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.197'
+VERSION = '1.0.198'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -455,7 +455,6 @@ def panel_exec(c, a):
                 log('dyfuzor %s timer %sh, panel' % (ROOM_NAME[r], a.get('v', 1)))
             elif k == 'test':  # 01.12: pomiar poboru co 2 s przez 5 min (min/max/średnia co 30 s w logu)
                 AR[r]['test'] = {'until': time.time() + 300, 'v': [], 't': time.time()}
-                AR[r]['test_log'] = 6  # do tego średnia z każdej pełnej minuty (liczy gniazdko, bez trafiania w psiknięcie)
                 log('dyfuzor %s: test poboru 5 min' % ROOM_NAME[r])
             elif k == 'onoff':  # sam przycisk ON/OFF pilota, bez zmiany zapamiętanego stanu
                 aroma_send(r, {'c': 'raw', 'v': 0x45})
@@ -519,7 +518,7 @@ def panel_state():
         'b': [room_temp('b', None), state.get('trv_bed') or TTGT.get('bed')],  # sypialnia: odczyt z głowicy najwyżej co 5 min
         'rh': q[0], 'pm': q[1], 'co2': q[3], 'm': [k for k in MAN],
         'ar': {r: [1 if AR[r].get('on') else 0, AR[r].get('lvl'), int(time.time() - AR[r]['seen']) if AR[r].get('seen') else None,
-                   AR[r].get('wm', AR[r].get('w')), AR[r].get('pwr')] for r in AR},
+                   int(time.time() - AR[r]['spray_t']) if AR[r].get('spray_t') else None, AR[r].get('pwr')] for r in AR},
     }
     lamps = {}
     for key in ('lamp_salon', 'kitchen_led', 'desk_light'):
@@ -2646,6 +2645,7 @@ def aroma_retry_tick():
                     a['on_at'] = None
                     aroma_send(r, {'c': 'on', 'l': a.get('lvl_want') or aroma_level(r)})  # prąd potwierdzony, płytka żyje
                     log('dyfuzor %s: gniazdko potwierdzilo prad (%.1f W), wysylam ON/OFF' % (ROOM_NAME[r], st[1] or 0))
+                    a['on_t'] = now
                     a['chk_at'] = now + 45
         if a.get('chk_at') and now >= a['chk_at']:
             a['chk_at'] = None
@@ -2668,17 +2668,34 @@ def aroma_retry_tick():
                 if now >= ts['until']:
                     a['test'] = None
                     log('dyfuzor %s: test poboru koniec' % ROOM_NAME[r])
-        if ip and now - a.get('w_t', 0) > 60 and not a.get('on_at'):
-            a['w_t'] = now  # co minutę pobór do panelu (i do nauki, ile pobiera, gdy chodzi)
+                    if a.get('want'):
+                        aroma_send(r, {'c': 'level', 'l': a.get('lvl_want') or aroma_level(r)})  # wraca normalny poziom
+        # 01.12 (test): psiknięcie = ok. 3,5 W przez 30 s, przerwa i wyłączony = 0 W. Gdy dyfuzor ma chodzić, co 5 s
+        # sprawdzamy pobór; brak psiknięcia dłużej niż przerwa poziomu + 2 min = podczerwień nie trafiła -> ponowne włączenie.
+        per = 15 if a.get('want') else 60
+        if ip and now - a.get('w_t', 0) >= per and not a.get('on_at') and not a.get('test'):
+            a['w_t'] = now
             st = plug_status(ip)
             if st:
                 a['w'] = st[1] if st[0] else 0
                 a['pwr'] = st[0]
-                if st[2]:
-                    a['wm'] = round(st[2][0] * 0.06, 2)  # średnia moc z ostatniej pełnej minuty w W (mWh * 60 / 1000)
-                    if a.get('test_log'):
-                        a['test_log'] -= 1
-                        log('dyfuzor %s: srednio %.2f W w ostatniej minucie (minuty: %s mWh)' % (ROOM_NAME[r], a['wm'], st[2]))
+                if st[0] and (st[1] or 0) > 1:
+                    a['spray_t'] = now
+                    a['fix_n'] = 0
+            if a.get('want') and a.get('on_t') and st:
+                lv = a.get('lvl') or a.get('lvl_want') or 1
+                gap = (7 - lv) * 60 + 120
+                last = max(a.get('spray_t') or 0, a['on_t'])
+                if now - last > gap:
+                    n = a.get('fix_n', 0)
+                    if n < 3:
+                        a['fix_n'] = n + 1
+                        log('dyfuzor %s: brak psikniecia od %d min (co %d min), wlaczam ponownie (%d/3)' % (
+                            ROOM_NAME[r], (now - last) // 60, 7 - lv, n + 1))
+                        aroma(r, True, 'brak psikniecia', force=True)
+                    elif n == 3:
+                        a['fix_n'] = 4
+                        log('dyfuzor %s: 3 ponowienia bez psikniecia: pusta butelka albo nadajnik IR' % ROOM_NAME[r])
         pd = a.get('pend')
         if not pd or time.time() - pd['t'] < 2.5:  # 'on' trwa ok. 2 s (włączenie + poziom)
             continue
