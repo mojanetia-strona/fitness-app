@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.194'
+VERSION = '1.0.195'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -278,7 +278,8 @@ def plug_status(ip):
         r = requests.get('http://%s/rpc/Switch.GetStatus?id=0' % ip, timeout=3)
         try:
             d = r.json()
-            return d.get('output'), d.get('apower')
+            bm = (d.get('aenergy') or {}).get('by_minute') or []
+            return d.get('output'), d.get('apower'), bm  # by_minute: energia (mWh) z ostatnich pełnych minut, liczona przez gniazdko
         finally:
             r.close()
     except Exception:
@@ -453,6 +454,7 @@ def panel_exec(c, a):
                 log('dyfuzor %s timer %sh, panel' % (ROOM_NAME[r], a.get('v', 1)))
             elif k == 'test':  # 01.12: pomiar poboru co 2 s przez 5 min (min/max/średnia co 30 s w logu)
                 AR[r]['test'] = {'until': time.time() + 300, 'v': [], 't': time.time()}
+                AR[r]['test_log'] = 6  # do tego średnia z każdej pełnej minuty (liczy gniazdko, bez trafiania w psiknięcie)
                 log('dyfuzor %s: test poboru 5 min' % ROOM_NAME[r])
             elif k == 'onoff':  # sam przycisk ON/OFF pilota, bez zmiany zapamiętanego stanu
                 aroma_send(r, {'c': 'raw', 'v': 0x45})
@@ -516,7 +518,7 @@ def panel_state():
         'b': [room_temp('b', None), state.get('trv_bed') or TTGT.get('bed')],  # sypialnia: odczyt z głowicy najwyżej co 5 min
         'rh': q[0], 'pm': q[1], 'co2': q[3], 'm': [k for k in MAN],
         'ar': {r: [1 if AR[r].get('on') else 0, AR[r].get('lvl'), int(time.time() - AR[r]['seen']) if AR[r].get('seen') else None,
-                   AR[r].get('w'), AR[r].get('pwr')] for r in AR},
+                   AR[r].get('wm', AR[r].get('w')), AR[r].get('pwr')] for r in AR},
     }
     lamps = {}
     for key in ('lamp_salon', 'kitchen_led', 'desk_light'):
@@ -2671,6 +2673,11 @@ def aroma_retry_tick():
             if st:
                 a['w'] = st[1] if st[0] else 0
                 a['pwr'] = st[0]
+                if st[2]:
+                    a['wm'] = round(st[2][0] * 0.06, 2)  # średnia moc z ostatniej pełnej minuty w W (mWh * 60 / 1000)
+                    if a.get('test_log'):
+                        a['test_log'] -= 1
+                        log('dyfuzor %s: srednio %.2f W w ostatniej minucie (minuty: %s mWh)' % (ROOM_NAME[r], a['wm'], st[2]))
         pd = a.get('pend')
         if not pd or time.time() - pd['t'] < 2.5:  # 'on' trwa ok. 2 s (włączenie + poziom)
             continue
