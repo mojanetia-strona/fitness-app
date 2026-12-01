@@ -39,8 +39,8 @@ PLAN = {
     'aroma_pm_hi': 35,      # 01.12: biuro/salon, średnia PM2.5 z 10 min (Qingping) powyżej: dyfuzor na najrzadszy poziom
     'aroma_pm_lo': 20,      # ... poniżej: wraca normalny poziom (bez wyłączania: przełącznik ON/OFF rozjeżdżał stan)
     'aroma_pm_lvl': 1,      # poziom przy wysokim PM (1 = co 6 min)
-    'aroma_b_pc_off': 900,
-    'aroma_boot': 10,       # s od potwierdzenia prądu do ON/OFF z podczerwieni (dyfuzor musi wstać)  # sypialnia w dzień włącza się po 15 min bez komputera (krótki restart komputera nic nie zmienia)
+    'aroma_b_pc_off': 900,  # sypialnia w dzień włącza się po 15 min bez komputera (krótki restart komputera nic nie zmienia)
+    'aroma_boot': 10,       # s od potwierdzenia prądu do ON/OFF z podczerwieni (dyfuzor musi wstać)
     'salon_day': 23.0,      # salon w dzień (wg Qingpinga; od 22.11 23°C, bo zimno)
     'salon_night': 18.0,    # salon w nocy (po odłożeniu telefonu)
     'bed_day': 17.0,        # sypialnia w dzień (tylko ochrona przed wychłodzeniem)
