@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.198'
+VERSION = '1.0.199'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -270,21 +270,40 @@ def plug_set(ip, on, label):
     return False
 
 
+PS_FAIL = {}
+
+
 def plug_status(ip):
-    """Gniazdko Shelly: (czy daje prąd, moc chwilowa W) albo None, gdy brak odpowiedzi."""
-    if not ip:
+    """Gniazdko Shelly: (czy daje prąd, moc chwilowa W) albo None, gdy brak odpowiedzi.
+    01.12: gołe gniazdo z twardym limitem czasu i zamknięciem zawsze (częste odpytywanie przez requests
+    przy błędach gubiło gniazda sieciowe i płytka przestawała synchronizować się z arkuszem).
+    Po błędzie to gniazdko odpoczywa 60 s."""
+    if not ip or time.time() - PS_FAIL.get(ip, 0) < 60:
         return None
+    import socket
+    s = None
     try:
-        gc.collect()
-        r = requests.get('http://%s/rpc/Switch.GetStatus?id=0' % ip, timeout=3)
-        try:
-            d = r.json()
-            bm = (d.get('aenergy') or {}).get('by_minute') or []
-            return d.get('output'), d.get('apower'), bm  # by_minute: energia (mWh) z ostatnich pełnych minut, liczona przez gniazdko
-        finally:
-            r.close()
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(1.5)
+        s.connect(socket.getaddrinfo(ip, 80)[0][-1])
+        s.send(b'GET /rpc/Switch.GetStatus?id=0 HTTP/1.0\r\nHost: %s\r\n\r\n' % ip.encode())
+        buf = b''
+        while len(buf) < 4000:
+            b = s.recv(512)
+            if not b:
+                break
+            buf += b
+        d = json.loads(buf[buf.find(b'\r\n\r\n') + 4:])
+        return d.get('output'), d.get('apower')
     except Exception:
+        PS_FAIL[ip] = time.time()
         return None
+    finally:
+        if s:
+            try:
+                s.close()
+            except Exception:
+                pass
 
 
 def wiz(params, method='setPilot', ip=None):
