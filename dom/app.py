@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.193'
+VERSION = '1.0.194'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -451,6 +451,9 @@ def panel_exec(c, a):
             elif k == 'timer':
                 aroma_send(r, {'c': 'timer', 'v': int(a.get('v', 1))})
                 log('dyfuzor %s timer %sh, panel' % (ROOM_NAME[r], a.get('v', 1)))
+            elif k == 'test':  # 01.12: pomiar poboru co 2 s przez 5 min (min/max/średnia co 30 s w logu)
+                AR[r]['test'] = {'until': time.time() + 300, 'v': [], 't': time.time()}
+                log('dyfuzor %s: test poboru 5 min' % ROOM_NAME[r])
             elif k == 'onoff':  # sam przycisk ON/OFF pilota, bez zmiany zapamiętanego stanu
                 aroma_send(r, {'c': 'raw', 'v': 0x45})
                 log('dyfuzor %s przycisk ON/OFF, panel' % ROOM_NAME[r])
@@ -2647,6 +2650,21 @@ def aroma_retry_tick():
             if st:
                 a['w'] = st[1]
                 log('dyfuzor %s: pobor %.2f W (45 s po wlaczeniu)' % (ROOM_NAME[r], st[1] or 0))
+        ts = a.get('test')
+        if ts and ip and now - a.get('ts_t', 0) >= 2:
+            a['ts_t'] = now
+            st = plug_status(ip)
+            if st and st[1] is not None:
+                ts['v'].append(st[1])
+            if now - ts['t'] >= 30 or now >= ts['until']:
+                v = ts['v']
+                if v:
+                    log('dyfuzor %s test: %d odczytow, min %.2f max %.2f srednio %.2f W, powyzej 1 W: %d' % (
+                        ROOM_NAME[r], len(v), min(v), max(v), sum(v) / len(v), len([x for x in v if x > 1])))
+                ts['v'], ts['t'] = [], now
+                if now >= ts['until']:
+                    a['test'] = None
+                    log('dyfuzor %s: test poboru koniec' % ROOM_NAME[r])
         if ip and now - a.get('w_t', 0) > 60 and not a.get('on_at'):
             a['w_t'] = now  # co minutę pobór do panelu (i do nauki, ile pobiera, gdy chodzi)
             st = plug_status(ip)
