@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.200'
+VERSION = '1.0.201'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -2698,7 +2698,17 @@ def aroma_retry_tick():
             if st:
                 a['w'] = st[1] if st[0] else 0
                 a['pwr'] = st[0]
-                if st[0] and (st[1] or 0) > 1:
+                spr = bool(st[0] and (st[1] or 0) > 1)
+                if spr and not a.get('spr_prev'):
+                    # 01.12: licznik psiknięć na dzień (do liczenia zużycia olejku), raport o północy
+                    dk = day_key()
+                    if a.get('spr_day') != dk:
+                        if a.get('spr_day') and a.get('spr_n'):
+                            log('dyfuzor %s: %d psikniec w dniu %s' % (ROOM_NAME[r], a['spr_n'], a['spr_day']))
+                        a['spr_day'], a['spr_n'] = dk, 0
+                    a['spr_n'] = a.get('spr_n', 0) + 1
+                a['spr_prev'] = spr
+                if spr:
                     a['spray_t'] = now
                     a['fix_n'] = 0
             if a.get('want') and a.get('on_t') and st:
