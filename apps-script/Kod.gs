@@ -831,7 +831,7 @@ function spotifyToken_() {
 }
 // Poranek (30.11): soundbar Samsung przez Spotify Connect (sam się budzi z czuwania), z poranną głośnością.
 // Stary sposób (Samsung + MacroDroid + głośnik ULT FIELD 1) usunięty 30.11.
-// Właściwości (opcjonalne): SPOTIFY_BAR = nazwa soundbara w Spotify (wyrażenie, domyślnie „soundbar|q930”), SPOTIFY_VOL = głośność rano (domyślnie 20).
+// Właściwości (opcjonalne): SPOTIFY_BAR = nazwa soundbara w Spotify (wyrażenie, domyślnie „soundbar|q930”), SPOTIFY_VOL = głośność rano i po powrocie (domyślnie 10, od 1.12).
 function morningMusic_(ss) {
   let r = '';
   for (let i = 0; i < 4; i++) {
@@ -852,7 +852,7 @@ function spotifyPlay_(ss, quiet) {
   let res;
   if (!d) res = 'brak soundbara (' + dv.map(x => x.name).join(', ') + ')';
   else {
-    const pl = morningPlaylist_(), vol = Number(PropertiesService.getScriptProperties().getProperty('SPOTIFY_VOL') || 20);
+    const pl = morningPlaylist_(), vol = Number(PropertiesService.getScriptProperties().getProperty('SPOTIFY_VOL') || 10);
     const setVol = () => UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/volume?volume_percent=' + vol + '&device_id=' + d.id, { method: 'put', headers: h, muteHttpExceptions: true });
     setVol(); // przed startem, żeby nie huknęło głośnością z wieczora
     UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/shuffle?state=true&device_id=' + d.id, { method: 'put', headers: h, muteHttpExceptions: true });
@@ -939,7 +939,7 @@ function spotifyHere_(ss) {
   const dv = JSON.parse(UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/devices', { headers: h, muteHttpExceptions: true }).getContentText()).devices || [];
   const d = dv.filter(x => re.test(x.name))[0];
   if (!d) return 'brak soundbara (' + dv.map(x => x.name).join(', ') + ')';
-  const vol = Number(PropertiesService.getScriptProperties().getProperty('SPOTIFY_VOL') || 20);
+  const vol = Number(PropertiesService.getScriptProperties().getProperty('SPOTIFY_VOL') || 10);
   const setVol = () => UrlFetchApp.fetch('https://api.spotify.com/v1/me/player/volume?volume_percent=' + vol + '&device_id=' + d.id, { method: 'put', headers: h, muteHttpExceptions: true });
   setVol();
   const t = UrlFetchApp.fetch('https://api.spotify.com/v1/me/player', { method: 'put', headers: h, muteHttpExceptions: true,
@@ -1026,6 +1026,9 @@ function awayEvent_(ss, e) {
   if (lg) lg.appendRow([new Date(), e === 'out' ? 'telefon: dalej niz 1,5 km od domu' : 'telefon: z powrotem blisko domu']);
   const out = { ok: true, e: e, t: t };
   if (e === 'in') { try { out.muzyka = returnMusic_(ss, prev); } catch (x) { out.muzyka = 'blad: ' + x.message; } }
+  if (e === 'out') { // 1.12: wyjście z domu → pauza, jeśli na soundbarze gra Spotify
+    try { const pz = spotifyPauseBar_(); out.muzyka = pz || 'nie grala'; if (pz && lg) lg.appendRow([new Date(), 'wyjscie, muzyka: ' + pz]); } catch (x) { out.muzyka = 'blad: ' + x.message; }
+  }
   return out;
 }
 
