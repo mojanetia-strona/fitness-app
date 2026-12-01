@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.190'
+VERSION = '1.0.191'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -423,7 +423,9 @@ def panel_exec(c, a):
         if r in AR:
             k = a.get('akcja') or ('on' if a.get('on') else 'off')
             if k in ('on', 'off'):
-                aroma(r, k == 'on', 'panel')
+                # 01.12: przycisk w panelu zawsze robi to, co mówi: gdy płytka myśli, że już tak jest,
+                # a ja i tak klikam, to znaczy, że stan się rozjechał -> przycisk ON/OFF mimo wszystko
+                aroma(r, k == 'on', 'panel', force=bool(AR[r].get('on')) == (k == 'on'))
             elif k in ('light', 'aroma'):
                 log('dyfuzor %s %s, panel%s' % (ROOM_NAME[r], k, '' if aroma_send(r, {'c': k}) else ' (brak plytki)'))
             elif k == 'lvl':
@@ -2641,7 +2643,7 @@ def aroma_level(r):
     return PLAN.get('aroma_day_b', 3) if mins() < 1080 else PLAN.get('aroma_lvl_b', 5)
 
 
-def aroma(r, on, why='', lvl=None):
+def aroma(r, on, why='', lvl=None, force=False):
     """Dyfuzor w pokoju r ('s' salon/biuro, 'b' sypialnia): on=True włącz (poziom wg pory albo lvl), False wyłącz.
     Nigdy nie wysyłamy przycisku LIGHT: podświetlenie dyfuzorów ma zostać zgaszone (28.11)."""
     if not PLAN.get('aroma'):
@@ -2665,8 +2667,12 @@ def aroma(r, on, why='', lvl=None):
     a['want'] = on
     if on:
         a['lvl_want'] = lvl or aroma_level(r)
-    ok = aroma_send(r, {'c': 'on', 'l': a['lvl_want']} if on else {'c': 'off'})
-    log('dyfuzor %s %s%s%s%s' % (ROOM_NAME[r], 'on' if on else 'off', (' L%d' % a['lvl_want']) if on else '',
+    cmd = {'c': 'on', 'l': a['lvl_want']} if on else {'c': 'off'}
+    if force:
+        cmd['f'] = 1
+    ok = aroma_send(r, cmd)
+    log('dyfuzor %s %s%s%s%s%s' % (ROOM_NAME[r], 'on' if on else 'off', (' L%d' % a['lvl_want']) if on else '',
+                                 ' (wymuszone: wg plytki juz bylo)' if force else '',
                                  (', ' + why) if why else '',
                                  '' if ok else ' (plytka jeszcze sie nie zglosila, wysle po zgloszeniu)'))
 

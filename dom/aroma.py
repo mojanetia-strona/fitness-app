@@ -3,7 +3,7 @@
 # polecenia przychodzą z głównej płytki (UDP 8091), stan zgłasza co 60 s do głównej płytki (UDP 8090).
 import time, socket, machine, network, gc, json
 
-VERSION = 'aroma-5'
+VERSION = 'aroma-6'
 MAIN = ('192.168.100.35', 8090)
 PORT = 8091
 ROOMS = {'689dd27931e4': 's', '689dd2793214': 'b'}  # MAC płytki -> pokój (s = salon, b = sypialnia)
@@ -56,7 +56,7 @@ def handle(c):
     """c: {'c': 'on'|'off'|'level'|'light'|'aroma'|'timer'|'raw', 'l': poziom, 'v': wartość}"""
     k = c.get('c')
     if k == 'on':
-        if not ST['on']:
+        if not ST['on'] or c.get('f'):  # f: wymuszone z panelu (stan się rozjechał)
             tx(ONOFF)  # ON/OFF to przełącznik: wysyłamy tylko, gdy wg nas jest wyłączony
             ST['on'] = True
             time.sleep_ms(1500)
@@ -65,7 +65,7 @@ def handle(c):
             tx(LEVELS[lvl], 2)  # poziom można powtórzyć bez szkody
             ST['lvl'] = lvl
     elif k == 'off':
-        if ST['on']:
+        if ST['on'] or c.get('f'):
             tx(ONOFF)
             ST['on'] = False
     elif k == 'level' and c.get('l') in LEVELS:
