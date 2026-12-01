@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.191'
+VERSION = '1.0.192'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -69,7 +69,8 @@ PLAN = {
     'air_max_min': 90,      # wietrzenie: po tylu minutach bez wiadomości z czujnika wracamy do normy (bezpiecznik)
     'ext_temp': True,       # salon: temperatura z Qingpinga do głowicy
     'scale_min': 45.0, 'scale_max': 150.0,
-    'pc_plug': '192.168.100.40',  # gniazdko Shelly głośników Edifier: prąd tylko przy włączonym komputerze (Komputer ON → Muzyka Poranna OFF)
+    'pc_plug': '192.168.100.26',  # 01.12: gniazdko Shelly „Stuff Biurko” (lampa, wiatrak, lampka monitora): prąd tylko przy włączonym komputerze
+    'aroma_plug': {'s': '192.168.100.27', 'b': '192.168.100.40'},  # 01.12: gniazdka Shelly dyfuzorów: wyłączanie = odcięcie prądu
     'lamp_salon': '192.168.100.36',  # gniazdko Shelly „Lampa Salon”: włącza Google Home przy powrocie, płytka gasi na noc
     'desk_light': '192.168.100.41',  # moduł Shelly 1PM Mini nad biurkiem (świeci, gdy chodzi komputer)
     'kitchen_led': '192.168.100.39',  # moduł Shelly 1PM Mini „LED pod szafkami” w kuchni: włącza Google Home, płytka gasi na noc
@@ -266,6 +267,21 @@ def plug_set(ip, on, label):
             time.sleep_ms(500)
     log('%s blad %s' % (label, last))
     return False
+
+
+def plug_power(ip):
+    """Moc chwilowa gniazdka Shelly w W (None, gdy brak odpowiedzi)."""
+    if not ip:
+        return None
+    try:
+        gc.collect()
+        r = requests.get('http://%s/rpc/Switch.GetStatus?id=0' % ip, timeout=3)
+        try:
+            return r.json().get('apower')
+        finally:
+            r.close()
+    except Exception:
+        return None
 
 
 def wiz(params, method='setPilot', ip=None):
@@ -2605,6 +2621,16 @@ def aroma_retry_tick():
     """Słaby Wi-Fi gubi pojedyncze pakiety: bez potwierdzenia od płytki dyfuzora wysyłamy to samo (to samo id) do 4 razy."""
     for r in AR:
         a = AR[r]
+        if a.get('on_at') and time.time() >= a['on_at'] and not a.get('pend'):
+            a['on_at'] = None
+            if a.get('want'):
+                aroma_send(r, {'c': 'on', 'l': a.get('lvl_want') or aroma_level(r)})  # prąd jest, dyfuzor stoi: ON/OFF go włącza
+                a['chk_at'] = time.time() + 45
+        if a.get('chk_at') and time.time() >= a['chk_at']:
+            a['chk_at'] = None
+            w = plug_power(PLAN.get('aroma_plug', {}).get(r))
+            if w is not None:
+                log('dyfuzor %s: pobor %.2f W (45 s po wlaczeniu)' % (ROOM_NAME[r], w))
         pd = a.get('pend')
         if not pd or time.time() - pd['t'] < 2.5:  # 'on' trwa ok. 2 s (włączenie + poziom)
             continue
@@ -2667,6 +2693,25 @@ def aroma(r, on, why='', lvl=None, force=False):
     a['want'] = on
     if on:
         a['lvl_want'] = lvl or aroma_level(r)
+    ip = PLAN.get('aroma_plug', {}).get(r)
+    if ip:
+        # 01.12: gniazdko Shelly. Bez prądu dyfuzor jest na pewno wyłączony, więc stan nie może się rozjechać:
+        # wyłączenie = odcięcie prądu; włączenie = prąd (po odcięciu, jeśli nie mamy pewności) + jedno ON/OFF po 4 s.
+        sure_on = on and not force and LSW.get(ip, (None,))[0] is True and a.get('on') and a.get('on_at') is None
+        if sure_on:
+            aroma_send(r, {'c': 'on', 'l': a['lvl_want']})  # już chodzi: tylko poziom
+            log('dyfuzor %s on L%d (juz chodzi)%s' % (ROOM_NAME[r], a['lvl_want'], (', ' + why) if why else ''))
+            return
+        if LSW.get(ip, (None,))[0] is not False:
+            plug_set(ip, False, 'dyfuzor %s: prad off' % ROOM_NAME[r])
+        aroma_send(r, {'c': 'sync', 'v': False})  # płytka wie, że dyfuzor stoi
+        a['on_at'] = None
+        if on:
+            plug_set(ip, True, 'dyfuzor %s: prad on' % ROOM_NAME[r])
+            a['on_at'] = time.time() + 4  # ON/OFF z podczerwieni wyśle aroma_retry_tick
+        log('dyfuzor %s %s%s%s' % (ROOM_NAME[r], ('on L%d' % a['lvl_want']) if on else 'off (bez pradu)',
+                                   ' (wymuszone)' if force else '', (', ' + why) if why else ''))
+        return
     cmd = {'c': 'on', 'l': a['lvl_want']} if on else {'c': 'off'}
     if force:
         cmd['f'] = 1
