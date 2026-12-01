@@ -22,19 +22,24 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.189'
+VERSION = '1.0.190'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
     'aroma': True,          # 28.11: dyfuzory zapachowe (płytki ESP32-C3 z podczerwienią) sterowane przez tę płytkę
-    'aroma_lvl_s': 3,       # 28.11: biuro/salon od pobudki do włączenia komputera (1-6, 1 = najrzadziej)
-    'aroma_pc_s': 2,        # biuro/salon gdy komputer włączony (do 19:00)
-    'aroma_eve_s': 1,       # biuro/salon wieczorem od 19:00 (wtedy jestem już raczej w sypialni)
-    'aroma_lvl_b': 2,       # sypialnia wieczorem od 18:00 (mała, zapach szybko się kumuluje)
-    'aroma_wake_b': 3,      # sypialnia przy budzeniu światłem (do wstania)
+    # poziomy 1-6: poziom n = psika co (7 - n) min (1 = co 6 min, 6 = co 1 min). 01.12: moce podkręcone
+    'aroma_wake_s': 4,      # biuro/salon od pobudki do wstania: co 3 min
+    'aroma_lvl_s': 3,       # biuro/salon w dzień bez komputera: co 4 min
+    'aroma_pc_s': 3,        # biuro/salon przy komputerze (do 19:00): co 4 min
+    'aroma_eve_s': 3,       # biuro/salon od 19:00: co 4 min
+    'aroma_wake_b': 4,      # sypialnia przy budzeniu światłem (do wstania): co 3 min
+    'aroma_day_b': 3,       # sypialnia w dzień, gdy komputer wyłączony (np. weekend, siedzę w sypialni): co 4 min
+    'aroma_lvl_b': 5,       # sypialnia od 18:00: co 2 min
+    'aroma_pm_lvl_b': 2,    # sypialnia przy wysokim PM (oczyszczacz 4 Compact): co 5 min
     'aroma_pm_hi': 35,      # 01.12: biuro/salon, średnia PM2.5 z 10 min (Qingping) powyżej: dyfuzor na najrzadszy poziom
     'aroma_pm_lo': 20,      # ... poniżej: wraca normalny poziom (bez wyłączania: przełącznik ON/OFF rozjeżdżał stan)
     'aroma_pm_lvl': 1,      # poziom przy wysokim PM (1 = co 6 min)
+    'aroma_b_pc_off': 900,  # sypialnia w dzień włącza się po 15 min bez komputera (krótki restart komputera nic nie zmienia)
     'salon_day': 23.0,      # salon w dzień (wg Qingpinga; od 22.11 23°C, bo zimno)
     'salon_night': 18.0,    # salon w nocy (po odłożeniu telefonu)
     'bed_day': 17.0,        # sypialnia w dzień (tylko ochrona przed wychłodzeniem)
@@ -1849,6 +1854,7 @@ P = {
     'bh_mode': (2, 5),                               # sypialnia deerma jsq2w: 1 poziom 1, 2 poziom 2, 3 poziom 3, 4 stała wilgotność
     'bh_rh': (3, 1),                                 # sypialnia: wilgotność z czujnika nawilżacza
     'bp_mode': (2, 4),                               # sypialnia oczyszczacz 4 Compact (xiaomi.airp.cpa4): 0 auto, 1 nocny, 2 ulubiony
+    'bp_pm': (3, 4),                                 # sypialnia: PM2.5 z czujnika oczyszczacza
 }
 
 
@@ -1951,6 +1957,7 @@ def bthome(addr, p):
 
 win_seen = {}  # mac -> ostatnio zalogowany stan
 PMH = []       # 01.12: PM2.5 z Qingpinga z ostatnich 10 min (średnia dla dyfuzora)
+PMH_B = []     # 01.12: PM2.5 z oczyszczacza w sypialni z ostatnich 10 min
 DOOR_Q = []    # zmiany drzwi sypialni zebrane z Bluetooth, przetwarzane po kolei
 WIN_ROOM = {'F4:01:CC:22:2E:77': 's', 'F4:01:CC:1B:C2:E8': 'b'}  # s = salon, b = sypialnia
 ROOM_DEV = {'s': ('salon_hum', 'salon_pur'), 'b': ('bed_hum', 'bed_pur')}
@@ -2611,15 +2618,27 @@ def aroma_retry_tick():
         pd['t'] = time.time()
 
 
+def pm_key(r):
+    return 'aroma_pm' if r == 's' else 'aroma_pm_b'
+
+
+def pm_lvl(r):
+    return PLAN.get('aroma_pm_lvl', 1) if r == 's' else PLAN.get('aroma_pm_lvl_b', 2)
+
+
 def aroma_level(r):
-    """Poziom wg pory (28.11): biuro L3 w dzień, L1 od 19:00; sypialnia L3 przy budzeniu, L2 wieczorem."""
+    """Poziom wg pory (01.12): zob. aroma_* w PLAN. Wysoki PM ma pierwszeństwo."""
+    if state.get(pm_key(r)):
+        return pm_lvl(r)
     if r == 's':
-        if state.get('aroma_pm'):
-            return PLAN.get('aroma_pm_lvl', 1)
+        if state.get('wl'):
+            return PLAN.get('aroma_wake_s', 4)
         if mins() >= PLAN.get('eve_from', 1140):
-            return PLAN.get('aroma_eve_s', 1)
-        return PLAN.get('aroma_pc_s', 2) if PC.get('on') else PLAN.get('aroma_lvl_s', 3)
-    return PLAN.get('aroma_wake_b', 3) if state.get('wl') else PLAN.get('aroma_lvl_b', 2)
+            return PLAN.get('aroma_eve_s', 3)
+        return PLAN.get('aroma_pc_s', 3) if PC.get('on') else PLAN.get('aroma_lvl_s', 3)
+    if state.get('wl'):
+        return PLAN.get('aroma_wake_b', 4)
+    return PLAN.get('aroma_day_b', 3) if mins() < 1080 else PLAN.get('aroma_lvl_b', 5)
 
 
 def aroma(r, on, why='', lvl=None):
@@ -2628,8 +2647,8 @@ def aroma(r, on, why='', lvl=None):
     if not PLAN.get('aroma'):
         return
     a = AR[r]
-    if r == 's' and on and state.get('aroma_pm'):
-        lvl = PLAN.get('aroma_pm_lvl', 1)  # 01.12: przy wysokim PM włącza się, ale na najrzadszy poziom
+    if on and state.get(pm_key(r)):
+        lvl = pm_lvl(r)  # 01.12: przy wysokim PM włącza się, ale rzadziej
     rec = air(r) if on else None
     if rec:  # 28.11: okno otwarte, włączy się dopiero po zamknięciu
         rec = dict(rec)
@@ -2655,8 +2674,8 @@ def aroma(r, on, why='', lvl=None):
 def aroma_set_lvl(r, l, why=''):
     """Zmiana poziomu dyfuzora, który już chodzi (np. biuro o 19:00 na L1)."""
     a = AR[r]
-    if r == 's' and state.get('aroma_pm') and 'PM' not in why:
-        l = PLAN.get('aroma_pm_lvl', 1)  # wysoki PM: zostaje najrzadszy poziom, póki powietrze się nie oczyści
+    if state.get(pm_key(r)) and 'PM' not in why:
+        l = pm_lvl(r)  # wysoki PM: zostaje rzadszy poziom, póki powietrze się nie oczyści
     running = a.get('want') or (a.get('want') is None and a.get('on'))  # po restarcie: stan zgłoszony przez płytkę
     if not PLAN.get('aroma') or not running or a.get('lvl_want') == l:
         return
@@ -2957,6 +2976,7 @@ def pc_tick():
     except Exception:
         return
     if PC['on'] and on is False:
+        PC['off_t'] = time.time()
         if PLAN.get('kitchen_led'):  # komputer wyłączony: LED-y w kuchni off
             plug_set(PLAN['kitchen_led'], False, 'komputer wylaczony: kuchnia led off')
     if PC['on'] is False and on:
@@ -2966,7 +2986,7 @@ def pc_tick():
         m = mins()
         if not state.get('asleep') and not state.get('away'):
             # 28.11: od pobudki biuro na L3 (więcej zapachu na start), od włączenia komputera L2, od 19:00 L1
-            lv = PLAN.get('aroma_eve_s', 1) if m >= PLAN.get('eve_from', 1140) else PLAN.get('aroma_pc_s', 2)
+            lv = PLAN.get('aroma_eve_s', 3) if m >= PLAN.get('eve_from', 1140) else PLAN.get('aroma_pc_s', 3)
             if AR['s'].get('want'):
                 aroma_set_lvl('s', lv, 'komputer wlaczony')
             else:
@@ -3194,6 +3214,7 @@ def tick_rules(sync, q):
                 log('wyjscie z domu: zarowki off, potem wszystko off, grzejniki %s' % PLAN['away_temp'])
                 aroma('s', False, 'wyjscie')
                 aroma('b', False, 'wyjscie')
+                state['aroma_b_day'] = None  # po powrocie przed 18:00 reguła dzienna decyduje od nowa
                 for d in ('bed_hum', 'salon_hum', 'salon_pur', 'bed_pur'):
                     dev_set(d, 'on', False)
             elif not asleep:
@@ -3305,7 +3326,7 @@ def tick_rules(sync, q):
                 state['wl'] = {'t0': time.time() - (m - ws) * 60}
                 state['wl_at'] = 0
                 aroma('b', True, 'budzenie swiatlem', PLAN.get('aroma_wake_b', 3))  # 28.11: budzę się w zapachu, do wstania
-                aroma('s', True, 'budzenie swiatlem', PLAN.get('aroma_lvl_s', 3))  # biuro też od pobudki, L3 do komputera
+                aroma('s', True, 'budzenie swiatlem', PLAN.get('aroma_wake_s', 4))  # biuro też od pobudki, co 3 min do wstania
                 # 27.11: zasłony ruszają dopiero w połowie rozjaśniania (budził mnie ich dźwięk od razu na starcie)
                 # 26.11: powietrze rusza już z budzeniem (zaraz wstaję), nie dopiero po wstaniu
                 dev_set('salon_hum', 'on', True)
@@ -3360,7 +3381,18 @@ def tick_rules(sync, q):
         bed_pur_day('rano: sypialnia oczyszczacz on (auto)')  # 30.11: wychodzę z sypialni, czyści do wieczora
         if not AR['s'].get('want'):
             aroma('s', True, 'wstalem')  # bez budzenia światłem: biuro rusza przy wstaniu
-        aroma('b', False, 'wstalem (w dzien sypialnia bez zapachu)')
+        else:
+            aroma_set_lvl('s', aroma_level('s'), 'wstalem')  # z budzenia (co 3 min) na dzienny poziom
+        state['up_day'] = day_key()
+        # 01.12: w dzień sypialnia chodzi, gdy komputer wyłączony (weekend, siedzę w sypialni), przy komputerze nie
+        if PC.get('on'):
+            aroma('b', False, 'wstalem, komputer wlaczony')
+            state['aroma_b_day'] = False
+        elif AR['b'].get('want'):
+            aroma_set_lvl('b', aroma_level('b'), 'wstalem, komputer wylaczony')
+            state['aroma_b_day'] = True
+        else:
+            state['aroma_b_day'] = None  # reguła dzienna zdecyduje
         if is_weekend():
             hum_on('bed_hum', 'b', 'rano: sypialnia nawilzacz on (weekend)')  # w weekend siedzę w sypialni; moc ustawi reguła wg RH
         else:
@@ -3384,15 +3416,33 @@ def tick_rules(sync, q):
         trv_target('bed', PLAN['bed_home'])
         hum_on('bed_hum', 'b', None)
 
+    # --- 01.12: sypialnia w dzień (od wstania do 18:00): komputer wyłączony 15 min -> chodzi co 4 min, komputer włączony -> off ---
+    # tylko na zmianę (nie cofa ręcznej zmiany z panelu, dopóki komputer nie zmieni stanu)
+    if m < 1080 and not asleep and not state.get('away') and not state.get('wl') and state.get('up_day') == day_key() \
+            and PC.get('on') is not None:
+        if PC['on']:
+            want = False
+        elif time.time() - PC.get('off_t', 0) >= PLAN.get('aroma_b_pc_off', 900):
+            want = True
+        else:
+            want = state.get('aroma_b_day')
+        if want is not None and state.get('aroma_b_day') != want:
+            state['aroma_b_day'] = want
+            if want != bool(AR['b'].get('want')):
+                aroma('b', want, 'dzien, komputer %s' % ('wlaczony' if PC['on'] else 'wylaczony'))
+
     # --- 28.11: od 18:00 dyfuzor w sypialni (codziennie, także w weekend), gdy jestem w domu i nie śpię ---
     if 1080 <= m and not asleep and not state.get('away') and state.get('aroma_b_eve') != day_key():
         state['aroma_b_eve'] = day_key()
-        aroma('b', True, 'wieczor, jestem w domu')
+        if AR['b'].get('want'):
+            aroma_set_lvl('b', aroma_level('b'), 'wieczor')  # chodził w dzień co 4 min: od 18:00 co 2 min
+        else:
+            aroma('b', True, 'wieczor, jestem w domu')
 
     # --- 28.11: od 19:00 biuro/salon cicho na L1 (wieczorem jestem raczej w sypialni) ---
     if m >= PLAN.get('eve_from', 1140) and not asleep and not state.get('away') and state.get('aroma_s_eve') != day_key():
         state['aroma_s_eve'] = day_key()
-        aroma_set_lvl('s', PLAN.get('aroma_eve_s', 1), 'wieczor')
+        aroma_set_lvl('s', PLAN.get('aroma_eve_s', 3), 'wieczor')
 
     # --- 21:00: zasłony w sypialni zasuwane (wieczorem dziwnie siedzieć przy odsłoniętych) ---
     if not nl_mode() and m >= PLAN['night_from'] and state.get('cur_state') != 'close' and once('cur_eve'):
@@ -3454,6 +3504,25 @@ def tick_rules(sync, q):
         elif state.get('aroma_pm') and avg < PLAN['aroma_pm_lo']:
             state['aroma_pm'] = False
             aroma_set_lvl('s', aroma_level('s'), 'PM2.5 srednio %d, normalnie' % avg)
+
+    # --- 01.12: dyfuzor w sypialni a PM2.5 z oczyszczacza 4 Compact (te same progi, wysoko co 5 min) ---
+    if PLAN.get('aroma') and dev.get('bed_pur') and AR['b'].get('want'):
+        bpm, = dev_get('bed_pur', ['bp_pm'])
+        if bpm is not None:
+            if not state.get('bpm_seen'):
+                state['bpm_seen'] = True
+                log('sypialnia PM2.5 z oczyszczacza: %s' % bpm)
+            now = time.time()
+            PMH_B.append((now, bpm))
+            while PMH_B and now - PMH_B[0][0] > 600:
+                PMH_B.pop(0)
+            avg = sum(v for _, v in PMH_B) / len(PMH_B)
+            if len(PMH_B) >= 3 and not state.get('aroma_pm_b') and avg > PLAN['aroma_pm_hi']:
+                state['aroma_pm_b'] = True
+                aroma_set_lvl('b', pm_lvl('b'), 'PM2.5 sypialnia srednio %d, rzadziej' % avg)
+            elif state.get('aroma_pm_b') and avg < PLAN['aroma_pm_lo']:
+                state['aroma_pm_b'] = False
+                aroma_set_lvl('b', aroma_level('b'), 'PM2.5 sypialnia srednio %d, normalnie' % avg)
 
     # --- sypialnia: nawilżacz sam przestrzeliwuje cel, więc pilnuje go płytka (jego własny czujnik) ---
     # włączony przeze mnie lub przez Google Home: przy >= 55% pauza (off), przy <= 47% z powrotem on (tylko gdy jestem w domu).
