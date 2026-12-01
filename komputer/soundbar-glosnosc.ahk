@@ -10,7 +10,7 @@ Persistent
 ; ===== USTAWIENIA =====
 NAZWA_WYJSCIA := "i)Soundbar|HDMI-RX" ; nazwa wyjścia dźwięku soundbara w Windows (dowolna z tych)
 CO_ILE_MS := 400           ; jak często sprawdzać głośność (ms)
-GLOSNOSC_START := 10       ; głośność po zalogowaniu / wybudzeniu komputera (Windows i soundbar)
+GLOSNOSC_START := 30       ; głośność po zalogowaniu / wybudzeniu komputera (Windows i soundbar)
 ; ======================
 
 CoordMode("ToolTip", "Screen")
