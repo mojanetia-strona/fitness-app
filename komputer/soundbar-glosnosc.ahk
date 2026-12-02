@@ -5,8 +5,9 @@ Persistent
 ; Głośność Windows = głośność soundbara Samsung (1:1, w obie strony).
 ; Działa, gdy wyjściem dźwięku w Windows jest soundbar (HDMI).
 ; Zmiana w Windows (klawisze, suwak) ustawia soundbar, zmiana pilotem lub w aplikacji ustawia suwak w Windows.
-; Po zalogowaniu albo wybudzeniu komputera przełącza soundbar na HDMI i ustawia głośność GLOSNOSC_START,
-; ale dopiero gdy ktoś faktycznie ruszy myszką lub klawiaturą (samoczynne wybudzenia laptopa w tle nie zabierają soundbara Spotify).
+; Po zalogowaniu od razu przełącza soundbar na HDMI w kolejności: wycisz, HDMI, głośność GLOSNOSC_START, odcisz (bez huku Spotify).
+; Po wybudzeniu robi to dopiero, gdy ktoś ruszy myszką lub klawiaturą (samoczynne wybudzenia laptopa w tle nie zabierają soundbara).
+; Wyłącza opóźnienie programów autostartu Windows (ok. 10 s), żeby skrypt ruszał zaraz po zalogowaniu.
 ; Przy wyłączaniu, wylogowaniu i usypianiu komputera ustawia soundbar na GLOSNOSC_PO, żeby muzyka później nie ruszyła głośno.
 ; Każde przełączenie zapisuje do soundbar.log obok skryptu.
 
@@ -32,9 +33,6 @@ global volSupported := true
 global blokada := false
 global czekaNaRuch := false
 global LOG := A_ScriptDir "\soundbar.log"
-
-InstallKeybdHook()
-InstallMouseHook()
 
 SetTimer(Init, -200)
 OnMessage(0x218, ZmianaZasilania)   ; WM_POWERBROADCAST: usypianie / wybudzenie komputera
@@ -84,7 +82,7 @@ SprawdzRuch() {
         SetTimer(SprawdzRuch, 0)
         return
     }
-    if (A_TimeIdlePhysical < 3000) {
+    if (A_TimeIdle < 3000) {
         czekaNaRuch := false
         SetTimer(SprawdzRuch, 0)
         Zapisz("ruch uzytkownika, przelaczam na HDMI")
@@ -100,25 +98,55 @@ Zapisz(tekst) {
     }
 }
 
-; Soundbar na wejście HDMI (komputer). Gdy soundbar jest w czuwaniu (port zamknięty), po prostu nic nie robi.
+; Soundbar na wejście HDMI (komputer): wycisz, HDMI, głośność, odcisz.
+; Gdy soundbar jest w czuwaniu (port zamknięty), po prostu nic nie robi.
 NaHDMI() {
     global lastW, lastS, aktywny, blokada
     loop 6 {
+        wyciszony := false
         try {
             blokada := true
+            try {
+                Call("muteControl", '"mute":true')   ; najpierw cisza, żeby Spotify nie huknęło
+                wyciszony := true
+            }
             Call("inputSelectControl", '"inputSource":"HDMI_IN1"')
             UstawGlosnosc(GLOSNOSC_START)
             try SoundSetVolume(GLOSNOSC_START)
             lastW := GLOSNOSC_START
             lastS := GLOSNOSC_START
+            if wyciszony
+                Odcisz()
             aktywny := CzySoundbar()
             blokada := false
             Pokaz("Soundbar: HDMI (komputer), glosnosc " GLOSNOSC_START, 2000)
             Zapisz("HDMI ustawione, glosnosc " GLOSNOSC_START)
             return
         }
+        if wyciszony
+            Odcisz()
         blokada := false
         Sleep(5000)
+    }
+}
+
+Odcisz() {
+    loop 3 {
+        try {
+            Call("muteControl", '"mute":false')
+            return
+        }
+        Sleep(500)
+    }
+    Zapisz("nie udalo sie odciszyc soundbara")
+}
+
+; Programy z autostartu Windows ruszają z ok. 10 s opóźnieniem; wyłączamy je (tylko dla tego użytkownika).
+BezOpoznieniaAutostartu() {
+    klucz := "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize"
+    try {
+        if (RegRead(klucz, "StartupDelayInMSec", -1) != 0)
+            RegWrite(0, "REG_DWORD", klucz, "StartupDelayInMSec")
     }
 }
 
@@ -134,8 +162,9 @@ Init() {
         Pokaz("Soundbar połączony: " sbIP, 2000)
     }
     SetTimer(Synchronizuj, CO_ILE_MS)
-    Zapisz("start skryptu, czekam na ruch myszki/klawiatury")
-    CzekajNaRuch()
+    Zapisz("start skryptu (zalogowanie), przelaczam na HDMI")
+    NaHDMI()
+    BezOpoznieniaAutostartu()
 }
 
 CzySoundbar() {
