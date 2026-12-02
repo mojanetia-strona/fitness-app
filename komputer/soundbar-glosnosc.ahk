@@ -32,7 +32,7 @@ global ostatnieSzukanie := 0
 global volSupported := true
 global blokada := false
 global czekaNaRuch := false
-global LOG := A_ScriptDir "\soundbar.log"
+global PLIK_LOG := A_ScriptDir "\soundbar.log"
 
 SetTimer(Init, -200)
 OnMessage(0x218, ZmianaZasilania)   ; WM_POWERBROADCAST: usypianie / wybudzenie komputera
@@ -92,9 +92,9 @@ SprawdzRuch() {
 
 Zapisz(tekst) {
     try {
-        if (FileExist(LOG) && FileGetSize(LOG) > 200000)
-            FileDelete(LOG)
-        FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " tekst "`n", LOG, "UTF-8")
+        if (FileExist(PLIK_LOG) && FileGetSize(PLIK_LOG) > 200000)
+            FileDelete(PLIK_LOG)
+        FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " tekst "`n", PLIK_LOG, "UTF-8")
     }
 }
 
