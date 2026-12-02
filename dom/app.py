@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.210'
+VERSION = '1.0.211'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -2560,6 +2560,10 @@ def ble_irq(event, data):
             typ = adv[i + 1]
             if typ == 0x16 and ln >= 4 and adv[i + 2] == 0xD2 and adv[i + 3] == 0xFC:
                 bthome(bytes(data[1]), adv[i + 4:i + 1 + ln])
+            if typ == 0x16 and ln >= 4 and ((adv[i + 2] == 0xCD and adv[i + 3] == 0xFD) or (adv[i + 2] == 0x95 and adv[i + 3] == 0xFE)):
+                # 02.12: szukamy Qingpinga przez Bluetooth (Qingping 0xFDCD, Xiaomi 0xFE95), żeby nie zależeć od jego Wi-Fi
+                if len(QP_BLE) < 12 or bytes(data[1]) in QP_BLE:
+                    QP_BLE[bytes(data[1])] = (time.time(), bytes(adv[i + 2:i + 1 + ln]))
             if typ == 0x16 and ln >= 13 and adv[i + 2] == 0x1D and adv[i + 3] == 0x18:
                 p = adv[i + 4:i + 1 + ln]
                 ctrl = p[0]
@@ -2579,6 +2583,19 @@ def ble_irq(event, data):
             i += ln + 1
     except Exception:
         pass
+
+
+QP_BLE = {}  # 02.12: diagnostyka: MAC -> (czas, dane) dla ogłoszeń Qingping/Xiaomi
+
+
+def qp_ble_tick():
+    if not QP_BLE or time.time() - state.get('qp_ble_log', 0) < 600:
+        return
+    state['qp_ble_log'] = time.time()
+    out = []
+    for a, (t, d) in QP_BLE.items():
+        out.append('%s %ds %s' % (':'.join('%02X' % b for b in a), int(time.time() - t), ''.join('%02x' % b for b in d[:24])))
+    log('bluetooth qingping/xiaomi w zasiegu: ' + ' ; '.join(out))
 
 
 # ---------- ucho w łazience (zapasowe ESP32): przekazuje wiadomości Bluetooth czujnika ruchu i wagi ----------
@@ -4043,6 +4060,7 @@ def run():
             scale_tick()
             pc_tick()
             gw_windows()
+            qp_ble_tick()
             win_tick()
             curtains_tick()
             night_lamp_guard()
