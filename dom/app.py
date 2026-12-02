@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.208'
+VERSION = '1.0.209'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -40,7 +40,9 @@ PLAN = {
     'aroma_pm_lo': 20,      # ... poniżej: wraca normalny poziom (bez wyłączania: przełącznik ON/OFF rozjeżdżał stan)
     'aroma_pm_lvl': 1,      # poziom przy wysokim PM (1 = co 6 min)
     'aroma_b_pc_off': 900,  # sypialnia w dzień włącza się po 15 min bez komputera (krótki restart komputera nic nie zmienia)
-    'aroma_boot': 20,       # s od potwierdzenia prądu do ON/OFF z podczerwieni (dyfuzor musi wstać)
+    'aroma_boot': 20,
+    'aroma_s_eve_from': 1080,  # 02.12: salon pachnie od 18:00 (w dzień tylko od pobudki do włączenia komputera)
+    'pm_eve_max': 75,       # 02.12: wieczorem przy dyfuzorze oczyszczacz salonu na 1. biegu, chyba że PM2.5 wyżej       # s od potwierdzenia prądu do ON/OFF z podczerwieni (dyfuzor musi wstać)
     'salon_day': 23.0,      # salon w dzień (wg Qingpinga; od 22.11 23°C, bo zimno)
     'salon_night': 18.0,    # salon w nocy (po odłożeniu telefonu)
     'bed_day': 17.0,        # sypialnia w dzień (tylko ochrona przed wychłodzeniem)
@@ -3167,12 +3169,14 @@ def pc_tick():
         log('komputer wlaczony')
         m = mins()
         if not state.get('asleep') and not state.get('away'):
-            # 28.11: od pobudki biuro na L3 (więcej zapachu na start), od włączenia komputera L2, od 19:00 L1
-            lv = PLAN.get('aroma_eve_s', 3) if m >= PLAN.get('eve_from', 1140) else PLAN.get('aroma_pc_s', 3)
-            if AR['s'].get('want'):
-                aroma_set_lvl('s', lv, 'komputer wlaczony')
+            # 02.12: w dzień przy komputerze salon bez zapachu (oczyszczacz i tak go wciąga, szkoda olejku); od 18:00 chodzi
+            if m < PLAN.get('aroma_s_eve_from', 1080):
+                if AR['s'].get('want'):
+                    aroma('s', False, 'komputer wlaczony, w dzien bez zapachu')
+            elif AR['s'].get('want'):
+                aroma_set_lvl('s', PLAN.get('aroma_eve_s', 3), 'komputer wlaczony')
             else:
-                aroma('s', True, 'komputer wlaczony', lv)
+                aroma('s', True, 'komputer wlaczony, wieczor', PLAN.get('aroma_eve_s', 3))
         if desk_quiet():
             DESK['t'] = time.time() - 15  # lampa nad biurkiem zapala się z komputerem: sprawdzenie za ok. 5 s
         mo = state.get('morn')
@@ -3416,7 +3420,8 @@ def tick_rules(sync, q):
                 hum_on('salon_hum', 's', None)
                 hum_on('salon_pur', 's', None)
                 bed_pur_day('powrot: sypialnia oczyszczacz on (auto)')  # 30.11: sypialnia czyści cały dzień, gdy jestem w domu
-                aroma('s', True, 'powrot')
+                if m >= PLAN.get('aroma_s_eve_from', 1080):  # 02.12: salon pachnie tylko wieczorem
+                    aroma('s', True, 'powrot')
                 if bed_ok:
                     hum_on('bed_hum', 'b', None)
                     state['bed_eve'] = day_key()
@@ -3560,8 +3565,10 @@ def tick_rules(sync, q):
         dev_set('salon_pur', 'on', True)
         dev_set('salon_pur', 'sp_mode', 0, 'rano: salon oczyszczacz tryb dzienny')  # bieg ustawi reguła wg Qingpinga
         bed_pur_day('rano: sypialnia oczyszczacz on (auto)')  # 30.11: wychodzę z sypialni, czyści do wieczora
-        if not AR['s'].get('want'):
-            aroma('s', True, 'wstalem')  # bez budzenia światłem: biuro rusza przy wstaniu
+        if PC.get('on') and mins() < PLAN.get('aroma_s_eve_from', 1080):
+            aroma('s', False, 'wstalem, komputer wlaczony')  # 02.12: w dzień przy komputerze bez zapachu
+        elif not AR['s'].get('want'):
+            aroma('s', True, 'wstalem')  # bez budzenia światłem: biuro rusza przy wstaniu (do włączenia komputera)
         else:
             aroma_set_lvl('s', aroma_level('s'), 'wstalem')  # z budzenia (co 3 min) na dzienny poziom
         state['up_day'] = day_key()
@@ -3605,10 +3612,13 @@ def tick_rules(sync, q):
         else:
             aroma('b', True, 'wieczor, jestem w domu')
 
-    # --- 28.11: od 19:00 biuro/salon cicho na L1 (wieczorem jestem raczej w sypialni) ---
-    if m >= PLAN.get('eve_from', 1140) and not asleep and not state.get('away') and state.get('aroma_s_eve') != day_key():
+    # --- 02.12: od 18:00 (sztywno, jak gaszenie lampy nad biurkiem) dyfuzor w salonie, oczyszczacz wtedy na 1. biegu ---
+    if m >= PLAN.get('aroma_s_eve_from', 1080) and not asleep and not state.get('away') and state.get('aroma_s_eve') != day_key():
         state['aroma_s_eve'] = day_key()
-        aroma_set_lvl('s', PLAN.get('aroma_eve_s', 3), 'wieczor')
+        if AR['s'].get('want'):
+            aroma_set_lvl('s', PLAN.get('aroma_eve_s', 3), 'wieczor')
+        else:
+            aroma('s', True, 'wieczor 18:00', PLAN.get('aroma_eve_s', 3))
 
     # --- 21:00: zasłony w sypialni zasuwane (wieczorem dziwnie siedzieć przy odsłoniętych) ---
     if not nl_mode() and m >= PLAN['night_from'] and state.get('cur_state') != 'close' and once('cur_eve'):
@@ -3647,7 +3657,14 @@ def tick_rules(sync, q):
                 want = 2
             else:
                 want = 1
-            # w górę od razu, w dół najwyżej co 10 min (żeby nie skakał)
+            # 02.12: wieczorem przy dyfuzorze 1. bieg, żeby nie wciągał zapachu (kropelki olejku też dają PM);
+            # wyżej tylko przy naprawdę brudnym powietrzu (np. odkurzanie)
+            eve_ar = mins() >= PLAN.get('aroma_s_eve_from', 1080) and AR['s'].get('want')
+            if eve_ar and pm25 <= PLAN.get('pm_eve_max', 75):
+                want = 1
+            # w górę od razu, w dół najwyżej co 10 min (żeby nie skakał); wieczorny 1. bieg od razu
+            if want != cur and eve_ar and want == 1 and cur != 1:
+                state['pur_lvl_at'] = 0
             if want != cur and (cur == 0 or want > cur or time.time() - state.get('pur_lvl_at', 0) > 600):
                 ok = True
                 if p_mode != 6:
