@@ -7,12 +7,14 @@ Persistent
 ; Zmiana w Windows (klawisze, suwak) ustawia soundbar, zmiana pilotem lub w aplikacji ustawia suwak w Windows.
 ; Po zalogowaniu albo wybudzeniu komputera przełącza soundbar na HDMI i ustawia głośność GLOSNOSC_START,
 ; ale dopiero gdy ktoś faktycznie ruszy myszką lub klawiaturą (samoczynne wybudzenia laptopa w tle nie zabierają soundbara Spotify).
+; Przy wyłączaniu, wylogowaniu i usypianiu komputera ustawia soundbar na GLOSNOSC_PO, żeby muzyka później nie ruszyła głośno.
 ; Każde przełączenie zapisuje do soundbar.log obok skryptu.
 
 ; ===== USTAWIENIA =====
 NAZWA_WYJSCIA := "i)Soundbar|HDMI-RX" ; nazwa wyjścia dźwięku soundbara w Windows (dowolna z tych)
 CO_ILE_MS := 400           ; jak często sprawdzać głośność (ms)
-GLOSNOSC_START := 30       ; głośność po zalogowaniu / wybudzeniu komputera (Windows i soundbar)
+GLOSNOSC_START := 40       ; głośność po zalogowaniu / wybudzeniu komputera (Windows i soundbar)
+GLOSNOSC_PO := 10          ; głośność soundbara przy wyłączaniu / usypianiu komputera (żeby Spotify nie ruszyło głośno)
 ; ======================
 
 CoordMode("ToolTip", "Screen")
@@ -35,14 +37,34 @@ InstallKeybdHook()
 InstallMouseHook()
 
 SetTimer(Init, -200)
-OnMessage(0x218, ZmianaZasilania)   ; WM_POWERBROADCAST: wybudzenie komputera
+OnMessage(0x218, ZmianaZasilania)   ; WM_POWERBROADCAST: usypianie / wybudzenie komputera
+OnExit(PrzyWyjsciu)
+
+PrzyWyjsciu(powod, *) {
+    if (powod = "Shutdown" || powod = "Logoff")
+        NaCicho(powod = "Shutdown" ? "wylaczanie" : "wylogowanie")
+}
+
+; Soundbar na GLOSNOSC_PO (gdy komputer kończy pracę). Gdy soundbar śpi, nic nie robi.
+NaCicho(skad) {
+    global blokada, lastS
+    blokada := true
+    try {
+        UstawGlosnosc(GLOSNOSC_PO)
+        lastS := GLOSNOSC_PO
+        Zapisz(skad ": soundbar glosnosc " GLOSNOSC_PO)
+    } catch {
+        Zapisz(skad ": soundbar nie odpowiada (pewnie spi)")
+    }
+    blokada := false
+}
 
 ZmianaZasilania(wParam, *) {
     global czekaNaRuch
     if (wParam = 4) {               ; PBT_APMSUSPEND: usypianie
         czekaNaRuch := false
         SetTimer(SprawdzRuch, 0)
-        Zapisz("usypianie")
+        NaCicho("usypianie")
     } else if (wParam = 7 || wParam = 18) {  ; wybudzenie (przez użytkownika albo samoczynne)
         Zapisz("wybudzenie (" wParam "), czekam na ruch myszki/klawiatury")
         CzekajNaRuch()
