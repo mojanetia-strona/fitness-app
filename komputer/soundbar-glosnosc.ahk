@@ -5,7 +5,9 @@ Persistent
 ; Głośność Windows = głośność soundbara Samsung (1:1, w obie strony).
 ; Działa, gdy wyjściem dźwięku w Windows jest soundbar (HDMI).
 ; Zmiana w Windows (klawisze, suwak) ustawia soundbar, zmiana pilotem lub w aplikacji ustawia suwak w Windows.
-; Po włączeniu / wybudzeniu komputera przełącza soundbar na HDMI (koniec porannej muzyki ze Spotify) i ustawia głośność GLOSNOSC_START.
+; Po zalogowaniu albo wybudzeniu komputera przełącza soundbar na HDMI i ustawia głośność GLOSNOSC_START,
+; ale dopiero gdy ktoś faktycznie ruszy myszką lub klawiaturą (samoczynne wybudzenia laptopa w tle nie zabierają soundbara Spotify).
+; Każde przełączenie zapisuje do soundbar.log obok skryptu.
 
 ; ===== USTAWIENIA =====
 NAZWA_WYJSCIA := "i)Soundbar|HDMI-RX" ; nazwa wyjścia dźwięku soundbara w Windows (dowolna z tych)
@@ -26,13 +28,54 @@ global bledy := 0
 global ostatnieSzukanie := 0
 global volSupported := true
 global blokada := false
+global czekaNaRuch := false
+global LOG := A_ScriptDir "\soundbar.log"
+
+InstallKeybdHook()
+InstallMouseHook()
 
 SetTimer(Init, -200)
 OnMessage(0x218, ZmianaZasilania)   ; WM_POWERBROADCAST: wybudzenie komputera
 
 ZmianaZasilania(wParam, *) {
-    if (wParam = 7 || wParam = 18)  ; PBT_APMRESUMESUSPEND / PBT_APMRESUMEAUTOMATIC
-        SetTimer(NaHDMI, -5000)
+    global czekaNaRuch
+    if (wParam = 4) {               ; PBT_APMSUSPEND: usypianie
+        czekaNaRuch := false
+        SetTimer(SprawdzRuch, 0)
+        Zapisz("usypianie")
+    } else if (wParam = 7 || wParam = 18) {  ; wybudzenie (przez użytkownika albo samoczynne)
+        Zapisz("wybudzenie (" wParam "), czekam na ruch myszki/klawiatury")
+        CzekajNaRuch()
+    }
+}
+
+; HDMI dopiero po prawdziwym ruchu myszki lub klawiatury.
+CzekajNaRuch() {
+    global czekaNaRuch
+    czekaNaRuch := true
+    SetTimer(SprawdzRuch, 1000)
+}
+
+SprawdzRuch() {
+    global czekaNaRuch
+    if !czekaNaRuch {
+        SetTimer(SprawdzRuch, 0)
+        return
+    }
+    if (A_TimeIdlePhysical < 3000) {
+        czekaNaRuch := false
+        SetTimer(SprawdzRuch, 0)
+        Zapisz("ruch uzytkownika, przelaczam na HDMI")
+        NaHDMI()
+    }
+}
+
+Zapisz(tekst) {
+    try {
+        if (FileExist(LOG) && FileGetSize(LOG) > 200000)
+            FileDelete(LOG)
+        FileAppend(FormatTime(, "yyyy-MM-dd HH:mm:ss") " " tekst "`n", LOG, "UTF-8")
+    }
 }
 
 ; Soundbar na wejście HDMI (komputer). Gdy soundbar jest w czuwaniu (port zamknięty), po prostu nic nie robi.
@@ -49,6 +92,7 @@ NaHDMI() {
             aktywny := CzySoundbar()
             blokada := false
             Pokaz("Soundbar: HDMI (komputer), glosnosc " GLOSNOSC_START, 2000)
+            Zapisz("HDMI ustawione, glosnosc " GLOSNOSC_START)
             return
         }
         blokada := false
@@ -68,7 +112,8 @@ Init() {
         Pokaz("Soundbar połączony: " sbIP, 2000)
     }
     SetTimer(Synchronizuj, CO_ILE_MS)
-    SetTimer(NaHDMI, -1000)
+    Zapisz("start skryptu, czekam na ruch myszki/klawiatury")
+    CzekajNaRuch()
 }
 
 CzySoundbar() {
