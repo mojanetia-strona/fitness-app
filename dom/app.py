@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.205'
+VERSION = '1.0.206'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1637,7 +1637,14 @@ def wake_ceiling(p):
     dim = int(10 + 90 * p ** 2.5 + 0.5)
     k = (2700 + int(800 * p ** 1.5)) // 100 * 100
     # 26.11: rozjaśnia się całe mieszkanie (sypialnia, salon, kuchnia), łazienka zostaje na czujniku
-    for ip in list(room_ips('bed')) + list(room_ips('work')):
+    bed = list(room_ips('bed'))
+    wl = state.get('wl') or {}
+    if wl.get('t0') and wl.get('min', PLAN['wake_light_min']) >= 15:
+        # 02.12: przez pierwsze minuty sypialnia zapala się po jednej żarówce co minutę (10%), potem normalnie
+        n = int((time.time() - wl['t0']) // 60) + 1
+        if n < len(bed):
+            bed = bed[:n]
+    for ip in bed + list(room_ips('work')):
         ws_send(ip, {'state': True, 'temp': k, 'dimming': dim})
 
 
