@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.211'
+VERSION = '1.0.212'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1737,8 +1737,56 @@ def trv_target(name, temp, force=False):
         state.pop('trv_retry_' + name, None)
         log('grzejnik %s -> %s' % (name, temp))
     except Exception as e:
-        state['trv_retry_' + name] = temp  # ponowimy przy najbliższym sprawdzeniu głowic (co 30 min)
-        log('grzejnik %s blad %s' % (name, e))
+        state['trv_retry_' + name] = temp
+        TRV_RETRY[name] = {'at': time.time() + 60, 'n': 0, 't0': time.time()}  # 02.12: sprawdzamy i ponawiamy co 2 min, nie co 30
+        log('grzejnik %s blad %s%s' % (name, e, trv_signal(tid)))
+
+
+TRV_RETRY = {}
+
+
+def trv_signal(tid):
+    """02.12: diagnostyka: sygnał głowicy u bramki (czy przestawić bramkę), krótko, bez blokowania."""
+    try:
+        st = gw_call('BluTrv.GetStatus', {'id': tid}) or {}
+        return ' (sygnal glowicy %s dBm, bateria %s%%, dane sprzed %ds)' % (
+            st.get('rssi'), st.get('battery'), int(time.time() - (st.get('last_updated_ts') or time.time())))
+    except Exception:
+        return ''
+
+
+def trv_retry_tick():
+    """02.12: po błędzie ustawienia głowicy: najpierw sprawdź, czy polecenie i tak doszło (bramka czasem nie zdąży odpowiedzieć
+    w 6 s, ale głowica przyjmuje cel), jeśli nie: ponów. Co 2 min, zamiast czekać do sprawdzenia głowic co 30 min."""
+    for name in list(TRV_RETRY):
+        rt = TRV_RETRY[name]
+        want = state.get('trv_retry_' + name)
+        if want is None:
+            TRV_RETRY.pop(name, None)
+            continue
+        if time.time() < rt['at']:
+            continue
+        rt['n'] += 1
+        rt['at'] = time.time() + 120
+        tid = cfg.get('trv', {}).get(name)
+        try:
+            st = gw_call('BluTrv.GetRemoteStatus', {'id': tid}) or {}
+            cur = ((st.get('status') or {}).get('trv:0') or {}).get('target_C')
+        except Exception:
+            cur = None
+        if cur is not None and abs(cur - want) < 0.3:
+            state['trv_' + name] = want
+            state.pop('trv_retry_' + name, None)
+            TRV_RETRY.pop(name, None)
+            log('grzejnik %s: cel %s potwierdzony przez glowice (po %d s)' % (name, want, int(time.time() - rt['t0'])))
+            continue
+        if air('s' if name == 'salon' else 'b'):
+            continue
+        log('grzejnik %s: ponawiam %s (proba %d)' % (name, want, rt['n']))
+        trv_target(name, want)
+        if state.get('trv_retry_' + name) is not None and name in TRV_RETRY:
+            TRV_RETRY[name]['n'] = rt['n']
+            TRV_RETRY[name]['t0'] = rt['t0']
 
 
 BOOST = {}  # głowica -> czas ostatniego włączenia boostu (tylko w RAM; po restarcie płytka odnawia go od razu)
@@ -4060,6 +4108,7 @@ def run():
             scale_tick()
             pc_tick()
             gw_windows()
+            trv_retry_tick()
             qp_ble_tick()
             win_tick()
             curtains_tick()
