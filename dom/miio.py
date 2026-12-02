@@ -7,6 +7,28 @@ except ImportError:
 import hashlib
 import binascii
 
+def _mid_load(name):
+    try:
+        with open('miio_mid.json') as f:
+            return int(json.load(f).get(name, 0))
+    except Exception:
+        return 0
+
+
+def _mid_save(name, mid):
+    try:
+        try:
+            with open('miio_mid.json') as f:
+                d = json.load(f)
+        except Exception:
+            d = {}
+        d[name] = mid
+        with open('miio_mid.json', 'w') as f:
+            json.dump(d, f)
+    except Exception:
+        pass
+
+
 def _md5(b):
     return hashlib.md5(b).digest()
 
@@ -32,6 +54,9 @@ class Device:
         self.stamp = 0
         self.stamp_at = 0
         self.mid = 0
+        self.bump = 0
+        self.mid_saved = 0
+        self.bump_saved = 0
         self.fail = 0
         self.find_did = None  # ID urządzenia z config.json („did”): pozwala znaleźć je po zmianie IP
         self.find_at = 0
@@ -92,7 +117,15 @@ class Device:
             self._hello()
         # 29.11: id wiadomości rośnie także między restartami płytki (sekundy od 2023 x 10). Qingping ignoruje
         # zapytania z id mniejszym niż ostatnio widziane, więc po restarcie płytki milkł, dopóki sam nie zrestartowano jego.
-        self.mid = max(self.mid + 1, (int(time.time()) - 1700000000) * 10)
+        # 02.12: czas uniksowy niezależnie od epoki MicroPythona (część buildów liczy od 2000 r., wtedy wyszłoby ujemnie
+        # i id startowałoby od 1 po każdym restarcie); plus skok po dłuższej ciszy urządzenia (self.bump)
+        unix = int(time.time()) + (946684800 if time.gmtime(0)[0] == 2000 else 0)
+        if self.mid == 0:
+            self.mid = _mid_load(self.name)  # 02.12: po restarcie płytki zaczynamy powyżej ostatnio wysłanego id
+        self.mid = max(self.mid + 1, (unix - 1700000000) * 10 + self.bump)
+        if self.mid - self.mid_saved > 20000 or self.bump != self.bump_saved:
+            _mid_save(self.name, self.mid + 20000)
+            self.mid_saved, self.bump_saved = self.mid, self.bump
         body = json.dumps({'id': self.mid, 'method': method, 'params': params}).encode()
         enc = cryptolib.aes(self.key, 2, self.iv).encrypt(_pad(body))
         stamp = self.stamp + int(time.time() - self.stamp_at) + 1
@@ -128,6 +161,11 @@ class Device:
                 time.sleep(0.5)
         self.fail += 1
         self.fail_at = time.time()
+        if self.fail % 3 == 0:
+            # 02.12: urządzenie milczy dłużej: przy następnej próbie nowe powitanie i id o wiele większe niż dotąd
+            # (Qingping odrzuca id mniejsze od zapamiętanego; to zwykle odblokowuje go bez ręcznego resetu)
+            self.bump += 50000
+            self.did = None
         raise last
 
     def get(self, props):
