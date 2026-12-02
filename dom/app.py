@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.212'
+VERSION = '1.0.213'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -229,11 +229,19 @@ def local_minutes_since(iso):
 
 
 # ---------- Shelly (centralka BLU Gateway Gen3, lokalnie) ----------
+TRV_LAST = {}
+
+
 def trv_call(trv_id, method, params, tries=3, timeout=10):
     fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     gw = cfg.get('shelly_gw')
     if not gw or trv_id is None:
         return None
+    # 02.12: głowica odbiera polecenia po kolei (budzi się co kilka s); dwa zaraz po sobie dawały „Timeout (queue)”
+    while time.time() - TRV_LAST.get(trv_id, 0) < 8:
+        time.sleep_ms(250)
+        fast_tick()
+    TRV_LAST[trv_id] = time.time()
     body = json.dumps({'id': 1, 'method': 'BluTrv.Call',
                        'params': {'id': trv_id, 'method': method, 'params': params}})
     last = None
@@ -1180,7 +1188,7 @@ def bath_tick():
             if not MOT.get('diag_ok') or bm[1][0] & 0x01:
                 MOT['diag_ok'] = True
                 log('lazienka czujnik: odebrany %ds temu, dane %s%s' % (time.time() - bm[0], raw, ' (ZASZYFROWANY)' if bm[1][0] & 0x01 else ''))
-        else:
+        elif time.time() - BOOT_T[0] > 600:  # 02.12: po starcie czujnik zgłasza się dopiero przy ruchu albo po kilku minutach
             log('lazienka czujnik: brak sygnalu; czujniki BTHome w zasiegu: %s' % (', '.join(sorted(BTH_SEEN.keys())) or 'zaden'))
     ips = sorted(room_ips('bath'))
     if not ips:
@@ -1739,7 +1747,10 @@ def trv_target(name, temp, force=False):
     except Exception as e:
         state['trv_retry_' + name] = temp
         TRV_RETRY[name] = {'at': time.time() + 60, 'n': 0, 't0': time.time()}  # 02.12: sprawdzamy i ponawiamy co 2 min, nie co 30
-        log('grzejnik %s blad %s%s' % (name, e, trv_signal(tid)))
+        if '116' in str(e) or 'imeout' in str(e):  # głowica nie zdążyła odpowiedzieć: polecenie zwykle i tak dochodzi
+            log('grzejnik %s -> %s wyslane, glowica jeszcze nie potwierdzila%s' % (name, temp, trv_signal(tid)))
+        else:
+            log('grzejnik %s blad %s%s' % (name, e, trv_signal(tid)))
 
 
 TRV_RETRY = {}
@@ -4131,8 +4142,9 @@ def run():
                 state['hb'] = time.time()
                 q = state.get('q') or [None] * 4
                 flush_log('ok RH %s T %s CO2 %s PM %s | sypialnia RH %s | %s | mem %d' % (q[0], q[2], q[3], q[1], state.get('bed_rh'), trv_brief(), gc.mem_free()))
-            if time.time() - state.setdefault('upd', time.time()) > 10800:  # setdefault: start liczy się od uruchomienia
-                state['upd'] = time.time()
+            # 02.12: nowe wersje wgrywają się same tylko w nocy (3:00-4:00, raz na dobę); w dzień po wyjęciu płytki z gniazdka
+            if 180 <= mins() < 240 and state.get('upd_day') != day_key():
+                state['upd_day'] = day_key()
                 check_update()
             if not network.WLAN(network.STA_IF).isconnected():
                 machine.reset()
