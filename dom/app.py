@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.206'
+VERSION = '1.0.207'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -228,6 +228,7 @@ def local_minutes_since(iso):
 
 # ---------- Shelly (centralka BLU Gateway Gen3, lokalnie) ----------
 def trv_call(trv_id, method, params, tries=3, timeout=10):
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     gw = cfg.get('shelly_gw')
     if not gw or trv_id is None:
         return None
@@ -253,6 +254,7 @@ def trv_call(trv_id, method, params, tries=3, timeout=10):
 
 
 def plug_set(ip, on, label):
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     # gniazdko Shelly Gen3 w sieci domowej (lokalne RPC)
     for i in range(2):  # 25.11: było 3 × 8 s (do ok. 30 s blokady), teraz najwyżej ok. 7 s
         try:
@@ -278,6 +280,7 @@ def plug_status(ip):
     01.12: gołe gniazdo z twardym limitem czasu i zamknięciem zawsze (częste odpytywanie przez requests
     przy błędach gubiło gniazda sieciowe i płytka przestawała synchronizować się z arkuszem).
     Po błędzie to gniazdko odpoczywa 60 s."""
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     if not ip or time.time() - PS_FAIL.get(ip, 0) < 60:
         return None
     import socket
@@ -640,6 +643,7 @@ LSW = {}  # 26.11: ostatni znany stan gniazdek/modułów Shelly z lampami (ip ->
 
 def light_on(ip):
     """Czy gniazdko / moduł Shelly z lampą jest włączone (lokalne RPC). Brak odpowiedzi = nie."""
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     try:
         gc.collect()
         r = requests.get('http://%s/rpc/Switch.GetStatus?id=0' % ip, timeout=3)
@@ -1912,6 +1916,7 @@ P = {
 
 
 def dev_get(name, keys):
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     d = dev.get(name)
     if not d:
         return [None] * len(keys)
@@ -1928,6 +1933,7 @@ def dev_get(name, keys):
 
 
 def dev_set(name, key, value, label=None):
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     d = dev.get(name)
     if not d:
         return False
@@ -2131,6 +2137,7 @@ GW_STATE = {'map_at': 0, 'poll_at': 0, 'logged': False}
 
 
 def gw_rpc(method, params=''):
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     gw = cfg.get('shelly_gw')
     if not gw:
         return None
@@ -2195,6 +2202,7 @@ Shelly.addStatusHandler(function (e) {
 
 
 def gw_call(method, params):
+    fast_tick()  # 02.12: drzwi i łazienka nie czekają na wolne urządzenia
     body = json.dumps({'id': 1, 'method': method, 'params': params})
     gc.collect()
     r = requests.post('http://%s/rpc' % cfg['shelly_gw'], data=body, headers={'Content-Type': 'application/json'}, timeout=8)
@@ -2275,18 +2283,28 @@ def target_tick():
         log('barwa %s -> %dK %d%%: %d/%d od razu' % (room, k, dim, cmd.get('burst', 0), len(ips)))
 
 
+FT = [False]
+
+
 def fast_tick():
     """Lekkie, nieblokujące sprawdzenie (25.11): szturchnięcia, ucho z łazienki, ruch -> światło.
-    Wołane między wolnymi rzeczami (arkusz, urządzenia), żeby światło w łazience nie czekało na nie."""
+    Wołane między wolnymi rzeczami (arkusz, urządzenia), żeby światło w łazience nie czekało na nie.
+    02.12: wołane też przed każdym wywołaniem sieciowym (nawilżacze, gniazdka, bramka), bo reguły urządzeń
+    blokowały drzwi sypialni do 20 s; FT pilnuje, żeby nie wywołać się samo w sobie."""
+    if FT[0]:
+        return
+    FT[0] = True
     try:
-        http_tick()
         ucho_tick()
-        aroma_retry_tick()
+        door_tick()   # najpierw drzwi i łazienka, potem reszta (dyfuzor odpytuje gniazdko)
         bath_tick()
-        door_tick()
+        http_tick()
+        aroma_retry_tick()
         target_tick()
     except Exception as e:
         print('fast', e)
+    finally:
+        FT[0] = False
 
 
 def door_tick():
