@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.214'
+VERSION = '1.0.215'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1964,6 +1964,7 @@ dev = {}
 # (siid, piid)
 P = {
     'q_rh': (3, 1), 'q_pm25': (3, 4), 'q_t': (3, 7), 'q_co2': (3, 8),
+    'q_bat': (4, 1), 'q_chg': (4, 2),  # 02.12: bateria Qingpinga i ładowanie (1 ładuje, 2 nie ładuje, 3 nie do naładowania)
     'on': (2, 1),
     'sh_mode': (2, 3), 'sh_target': (2, 5),          # salon nawilżacz 600ek: 0 stała, 1 sen, 2 mocno
     'sp_mode': (2, 4),                               # salon oczyszczacz xiaomi.airp.mb5: 0 auto, 3 nocny, 5 ulubiony, 6 ręczny bieg
@@ -4113,6 +4114,15 @@ def run():
                 fast_tick()
                 q = dev_get('qingping', ['q_rh', 'q_pm25', 'q_t', 'q_co2'])
                 state['q'] = q
+                if q[0] is not None and time.time() - state.get('q_pw_at', 0) > 600:
+                    # 02.12: zasilanie Qingpinga co 10 min (przy zawieszeniu widać, czy był na kablu, czy na baterii)
+                    state['q_pw_at'] = time.time()
+                    bat, chg = dev_get('qingping', ['q_bat', 'q_chg'])
+                    if bat is not None:
+                        pw = '%s%% %s' % (bat, {1: 'laduje', 2: 'NIE LADUJE (bateria)', 3: 'pelna/kabel'}.get(chg, chg))
+                        if pw.split(' ', 1)[1] != (state.get('q_pw') or ' ').split(' ', 1)[-1]:
+                            log('qingping zasilanie: %s' % pw)
+                        state['q_pw'] = pw
                 fast_tick()
                 tick_rules(sync, q)
                 save_state()
@@ -4141,7 +4151,7 @@ def run():
             if time.time() - state.get('hb', 0) > 1800:
                 state['hb'] = time.time()
                 q = state.get('q') or [None] * 4
-                flush_log('ok RH %s T %s CO2 %s PM %s | sypialnia RH %s | %s | mem %d' % (q[0], q[2], q[3], q[1], state.get('bed_rh'), trv_brief(), gc.mem_free()))
+                flush_log('ok RH %s T %s CO2 %s PM %s (qingping %s) | sypialnia RH %s | %s | mem %d' % (q[0], q[2], q[3], q[1], state.get('q_pw'), state.get('bed_rh'), trv_brief(), gc.mem_free()))
             # 02.12: nowe wersje wgrywają się same tylko w nocy (3:00-4:00, raz na dobę); w dzień po wyjęciu płytki z gniazdka
             if 180 <= mins() < 240 and state.get('upd_day') != day_key():
                 state['upd_day'] = day_key()
