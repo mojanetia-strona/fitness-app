@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.207'
+VERSION = '1.0.208'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -2643,6 +2643,13 @@ def aroma_packet(p, ip):
         log('dyfuzor %s: w sieci (%s, %s, %s, wifi %s dBm)' % (ROOM_NAME[r], ip, d.get('v'), 'on' if d.get('on') else 'off', d.get('rssi')))
     if d.get('v'):
         a['v'] = d.get('v')
+    if first and a.get('want') is None and not a.get('on_at'):
+        # 02.12: po restarcie płytki (np. aktualizacja) przejmujemy stan zgłoszony przez dyfuzor, żeby kontrola psiknięć
+        # działała dalej (wcześniej po restarcie nic nie pilnowało psiknięć aż do kolejnego włączenia)
+        a['want'] = bool(d.get('on'))
+        if a['want']:
+            a['lvl_want'] = d.get('lvl') or aroma_level(r)
+            a['on_t'] = time.time()
     pd = a.get('pend')
     if p[:2] == b'AA' and pd and d.get('id') == pd['c'].get('id'):
         log('dyfuzor %s: %s odebrane przez plytke (proba %d, wifi %s dBm)' % (ROOM_NAME[r], pd['c'].get('c'), pd['n'], d.get('rssi')))
