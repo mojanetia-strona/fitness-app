@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.216'
+VERSION = '1.0.217'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1761,7 +1761,7 @@ def trv_signal(tid):
     try:
         st = gw_call('BluTrv.GetStatus', {'id': tid}) or {}
         return ' (sygnal glowicy %s dBm, bateria %s%%, dane sprzed %ds)' % (
-            st.get('rssi'), st.get('battery'), int(time.time() - (st.get('last_updated_ts') or time.time())))
+            st.get('rssi'), st.get('battery'), int(time.time() + (946684800 if time.gmtime(0)[0] == 2000 else 0) - (st.get('last_updated_ts') or 0)) if st.get('last_updated_ts') else -1)
     except Exception:
         return ''
 
