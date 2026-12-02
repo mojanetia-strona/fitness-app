@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.204'
+VERSION = '1.0.205'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -1647,6 +1647,7 @@ def wake_half():
     if not state.get('asleep'):
         return
     curtains('open', 'budzenie, polowa')
+    bed_pur_day('budzenie, polowa: sypialnia oczyszczacz on (auto)')  # 02.12: rusza z zasłonami (głośny, nie od startu budzenia)
     try:
         gas({}, action='przebudzenie')
     except Exception as e:
