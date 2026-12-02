@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.215'
+VERSION = '1.0.216'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -2624,6 +2624,8 @@ def ble_irq(event, data):
                 # 02.12: szukamy Qingpinga przez Bluetooth (Qingping 0xFDCD, Xiaomi 0xFE95), żeby nie zależeć od jego Wi-Fi
                 if len(QP_BLE) < 12 or bytes(data[1]) in QP_BLE:
                     QP_BLE[bytes(data[1])] = (time.time(), bytes(adv[i + 2:i + 1 + ln]))
+                if adv[i + 2] == 0xCD and bytes(data[1]) == QP_ADDR:
+                    qp_parse(adv[i + 4:i + 1 + ln])
             if typ == 0x16 and ln >= 13 and adv[i + 2] == 0x1D and adv[i + 3] == 0x18:
                 p = adv[i + 4:i + 1 + ln]
                 ctrl = p[0]
@@ -2646,6 +2648,51 @@ def ble_irq(event, data):
 
 
 QP_BLE = {}  # 02.12: diagnostyka: MAC -> (czas, dane) dla ogłoszeń Qingping/Xiaomi
+# 02.12: Qingping nadaje odczyty przez Bluetooth (0xFDCD) co kilka sekund; płytka słucha ich jako pierwszego źródła,
+# Wi-Fi (miIO) zostaje zapasem i do odczytu baterii
+QP_ADDR = bytes([0xEC, 0x4D, 0x3E, 0x7D, 0xB9, 0x6A])
+QPB = {'t': 0, 'temp': None, 'rh': None, 'pm25': None, 'co2': None, 'bat': None}
+
+
+def qp_parse(p):
+    # ramka: kontrola, id produktu, MAC (6 B), potem pola: typ, długość, dane (little-endian)
+    try:
+        i = 8
+        while i + 2 <= len(p):
+            typ, ln = p[i], p[i + 1]
+            d = p[i + 2:i + 2 + ln]
+            if len(d) < ln:
+                break
+            if typ == 0x01 and ln >= 4:
+                t = d[0] | (d[1] << 8)
+                if t & 0x8000:
+                    t -= 0x10000
+                QPB['temp'] = t / 10.0
+                QPB['rh'] = (d[2] | (d[3] << 8)) / 10.0
+            elif typ == 0x12 and ln >= 2:
+                QPB['pm25'] = d[0] | (d[1] << 8)
+            elif typ == 0x13 and ln >= 2:
+                QPB['co2'] = d[0] | (d[1] << 8)
+            elif typ == 0x02 and ln >= 1:
+                QPB['bat'] = d[0]
+            i += 2 + ln
+        QPB['t'] = time.time()
+    except Exception:
+        pass
+
+
+def qp_read():
+    """Hybryda: świeży odczyt z Bluetootha (do 3 min), a gdy go brak, zapytanie przez Wi-Fi."""
+    if time.time() - QPB['t'] < 180 and QPB['rh'] is not None:
+        if state.get('qp_src') != 'bt':
+            state['qp_src'] = 'bt'
+            log('qingping: odczyty z bluetooth')
+        return [int(QPB['rh'] + 0.5), QPB['pm25'], QPB['temp'], QPB['co2']]
+    q = dev_get('qingping', ['q_rh', 'q_pm25', 'q_t', 'q_co2'])
+    if state.get('qp_src') != 'wifi' and q[0] is not None:
+        state['qp_src'] = 'wifi'
+        log('qingping: bluetooth milczy, odczyty przez wifi')
+    return q
 
 
 def qp_ble_tick():
@@ -4112,7 +4159,7 @@ def run():
             if force or time.time() - last_rules >= 30:
                 last_rules = time.time()
                 fast_tick()
-                q = dev_get('qingping', ['q_rh', 'q_pm25', 'q_t', 'q_co2'])
+                q = qp_read()
                 state['q'] = q
                 if q[0] is not None and time.time() - state.get('q_pw_at', 0) > 600:
                     # 02.12: zasilanie Qingpinga co 10 min (przy zawieszeniu widać, czy był na kablu, czy na baterii)
