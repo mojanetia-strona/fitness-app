@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.209'
+VERSION = '1.0.210'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -3657,9 +3657,9 @@ def tick_rules(sync, q):
                 want = 2
             else:
                 want = 1
-            # 02.12: wieczorem przy dyfuzorze 1. bieg, żeby nie wciągał zapachu (kropelki olejku też dają PM);
-            # wyżej tylko przy naprawdę brudnym powietrzu (np. odkurzanie)
-            eve_ar = mins() >= PLAN.get('aroma_s_eve_from', 1080) and AR['s'].get('want')
+            # 02.12: gdy dyfuzor w salonie chodzi (z harmonogramu albo włączony ręcznie z panelu), 1. bieg, żeby nie
+            # wciągał zapachu (kropelki olejku też dają PM); wyżej tylko przy naprawdę brudnym powietrzu (np. odkurzanie)
+            eve_ar = AR['s'].get('want')
             if eve_ar and pm25 <= PLAN.get('pm_eve_max', 75):
                 want = 1
             # w górę od razu, w dół najwyżej co 10 min (żeby nie skakał); wieczorny 1. bieg od razu
@@ -3709,10 +3709,28 @@ def tick_rules(sync, q):
 
     # --- 01.12: tryb czytania: oczyszczacz w sypialni nie na maksa (za głośno i wyciąga zapach z dyfuzora) ---
     # zamiast auto tryb ulubiony z ograniczonymi obrotami: nisko, przy wyższym PM2.5 średnio, nigdy wysoko
-    if nl_eve_on() and not asleep and not air('b') and dev.get('bed_pur') and time.time() - state.get('bpr_chk', 0) > 60:
+    # 02.12: tak samo, gdy chodzi dyfuzor w sypialni (harmonogram albo ręcznie z panelu): niskie obroty, wyżej tylko przy
+    # PM2.5 > pm_eve_max; po wyłączeniu dyfuzora (poza czytaniem) wraca auto
+    bar = bool(AR['b'].get('want'))
+    if not nl_eve_on() and not bar and state.get('bp_ar') and not asleep and dev.get('bed_pur'):
+        state['bp_ar'] = False
+        on, mode = dev_get('bed_pur', ['on', 'bp_mode'])
+        if on and mode == 2:
+            dev_set('bed_pur', 'bp_mode', 0, 'dyfuzor sypialnia off: oczyszczacz z powrotem auto')
+    if (nl_eve_on() or bar) and not asleep and not air('b') and dev.get('bed_pur') and time.time() - state.get('bpr_chk', 0) > 60:
         state['bpr_chk'] = time.time()
         on, mode, fav, bpm = dev_get('bed_pur', ['on', 'bp_mode', 'bp_fav', 'bp_pm'])
-        if on:
+        if on and not nl_eve_on():
+            state['bp_ar'] = True
+            if bpm is not None and bpm > PLAN.get('pm_eve_max', 75):
+                if mode != 0:
+                    dev_set('bed_pur', 'bp_mode', 0, 'dyfuzor sypialnia, ale PM2.5 %s: oczyszczacz auto' % bpm)
+            else:
+                if mode != 2:
+                    dev_set('bed_pur', 'bp_mode', 2, 'dyfuzor sypialnia: oczyszczacz niskie obroty')
+                if fav != PLAN.get('bp_read_lo', 3):
+                    dev_set('bed_pur', 'bp_fav', PLAN.get('bp_read_lo', 3))
+        elif on:
             lo, mid = PLAN.get('bp_read_lo', 3), PLAN.get('bp_read_mid', 7)
             want = mid if (bpm is not None and (bpm > PLAN.get('bp_read_pm', 25) or (fav == mid and bpm > PLAN.get('bp_read_pm', 25) - 8))) else lo
             if mode != 2:
