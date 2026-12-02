@@ -22,7 +22,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.203'
+VERSION = '1.0.204'
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -3363,7 +3363,6 @@ def tick_rules(sync, q):
                 log('wyjscie z domu: zarowki off, potem wszystko off, grzejniki %s' % PLAN['away_temp'])
                 aroma('s', False, 'wyjscie')
                 aroma('b', False, 'wyjscie')
-                state['aroma_b_day'] = None  # po powrocie przed 18:00 reguła dzienna decyduje od nowa
                 for d in ('bed_hum', 'salon_hum', 'salon_pur', 'bed_pur'):
                     dev_set(d, 'on', False)
             elif not asleep:
@@ -3388,8 +3387,8 @@ def tick_rules(sync, q):
                 if bed_ok:
                     hum_on('bed_hum', 'b', None)
                     state['bed_eve'] = day_key()
-                if m >= 1080:  # 28.11: dyfuzor w sypialni tylko od 18:00, także w weekend
-                    aroma('b', True, 'powrot po 18:00')
+                if bed_ok:  # 02.12: jak nawilżacz: weekend cały dzień, Pon-Pt od 18:00
+                    aroma('b', True, 'powrot')
                     state['aroma_b_eve'] = day_key()
             if not state['away'] and dev.get('robot') and PLAN.get('robot_dock'):
                 # wracam: robot na stację, nawet jeśli nie skończył (dawne „Zadokuj Robota”)
@@ -3534,10 +3533,14 @@ def tick_rules(sync, q):
             aroma_set_lvl('s', aroma_level('s'), 'wstalem')  # z budzenia (co 3 min) na dzienny poziom
         state['up_day'] = day_key()
         state['up_t'] = time.time()
-        # 02.12: po wyjściu z sypialni dyfuzor sypialni zawsze OFF; w dzień wraca dopiero, gdy komputer
-        # był po wstaniu włączony i potem 15 min wyłączony (siedzę w sypialni), albo od 18:00
-        aroma('b', False, 'wstalem')
-        state['aroma_b_day'] = False
+        # 02.12: dyfuzor sypialni jak nawilżacz: weekend chodzi w dzień, Pon-Pt off do 18:00
+        if is_weekend():
+            if AR['b'].get('want'):
+                aroma_set_lvl('b', aroma_level('b'), 'wstalem, weekend')
+            else:
+                aroma('b', True, 'wstalem, weekend')
+        else:
+            aroma('b', False, 'wstalem, w tygodniu sypialnia pusta')
         if is_weekend():
             hum_on('bed_hum', 'b', 'rano: sypialnia nawilzacz on (weekend)')  # w weekend siedzę w sypialni; moc ustawi reguła wg RH
         else:
@@ -3560,21 +3563,6 @@ def tick_rules(sync, q):
         log('wieczor: jestem w domu, sypialnia %s i nawilzacz' % PLAN['bed_home'])
         trv_target('bed', PLAN['bed_home'])
         hum_on('bed_hum', 'b', None)
-
-    # --- 01.12: sypialnia w dzień (od wstania do 18:00): komputer wyłączony 15 min -> chodzi co 4 min, komputer włączony -> off ---
-    # tylko na zmianę (nie cofa ręcznej zmiany z panelu, dopóki komputer nie zmieni stanu)
-    if m < 1080 and not asleep and not state.get('away') and not state.get('wl') and state.get('up_day') == day_key() \
-            and PC.get('on') is not None:
-        if PC['on']:
-            want = False
-        elif PC.get('off_t', 0) > state.get('up_t', 0) and time.time() - PC.get('off_t', 0) >= PLAN.get('aroma_b_pc_off', 900):
-            want = True  # komputer wyłączony po wstaniu (nie od wczoraj)
-        else:
-            want = state.get('aroma_b_day')
-        if want is not None and state.get('aroma_b_day') != want:
-            state['aroma_b_day'] = want
-            if want != bool(AR['b'].get('want')):
-                aroma('b', want, 'dzien, komputer %s' % ('wlaczony' if PC['on'] else 'wylaczony'))
 
     # --- 28.11: od 18:00 dyfuzor w sypialni (codziennie, także w weekend), gdy jestem w domu i nie śpię ---
     if 1080 <= m and not asleep and not state.get('away') and state.get('aroma_b_eve') != day_key():
