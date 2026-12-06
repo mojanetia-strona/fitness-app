@@ -3,6 +3,10 @@
 # i wyłączanie według obecności robi Google Home. Płytka niczego nie wymusza w kółko.
 import time, json, gc, machine
 import network
+try:
+    import _thread
+except ImportError:  # bez wątków płytka działa jak dotąd (szybka pętla tylko w głównej pętli)
+    _thread = None
 from miio import Device
 
 try:
@@ -18,11 +22,63 @@ if hasattr(requests, 'request'):
     def _req_timeout(*a, **k):
         if len(a) < 8 and not k.get('timeout'):
             k['timeout'] = 20
-        return _req_orig(*a, **k)
+        net_on()
+        try:
+            return _req_orig(*a, **k)
+        finally:
+            net_off()
 
     requests.request = _req_timeout
 
-VERSION = '1.0.217'
+VERSION = '1.0.218'
+
+# 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
+# drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
+# obsługuje je wtedy, gdy główna pętla stoi na sieci. NET = (od kiedy czeka, ile wywołań naraz), tylko główny wątek.
+MAIN_ID = [None]
+NET = [0, 0]
+GAS_Q = []
+QT = {'n': 0, 'err': ''}
+
+
+def in_main():
+    return MAIN_ID[0] is None or _thread.get_ident() == MAIN_ID[0]
+
+
+class _NoLock:
+    def __init__(self):
+        self.b = False
+
+    def acquire(self, w=1):
+        if self.b:
+            return False
+        self.b = True
+        return True
+
+    def release(self):
+        self.b = False
+
+
+def net_on():
+    if in_main():
+        if not NET[1]:
+            NET[0] = time.ticks_ms()
+        NET[1] += 1
+
+
+def net_off():
+    if in_main():
+        NET[1] = max(0, NET[1] - 1)
+
+
+def net_wrap(f):
+    def w(*a, **k):
+        net_on()
+        try:
+            return f(*a, **k)
+        finally:
+            net_off()
+    return w
 
 # ---------- ustawienia domyślne (nadpisywane przez config.json -> "plan") ----------
 PLAN = {
@@ -170,6 +226,9 @@ def log(msg):
 
 # ---------- Apps Script ----------
 def gas(params, want=True, action='esp'):
+    if not in_main():
+        GAS_Q.append((params, want, action))  # 06.12: z szybkiego wątku: wyśle główna pętla
+        return None
     url = cfg['gas_url'] + '?action=' + action + '&token=' + cfg['gas_token']
     for k in params:
         v = str(params[k])
@@ -1246,9 +1305,12 @@ def bath_tick():
         if not MOT.get('rs_log'):
             MOT['rs_log'] = True
             tm = now_local()
-            log('lazienka TEST %02d:%02d:%02d: ruch z %s, zarowki %s, %s' % (
+            rx = MOT.pop('rx', None)
+            log('lazienka TEST %02d:%02d:%02d: ruch z %s, zarowki %s, %s%s%s' % (
                 tm[3], tm[4], tm[5], MOT.get('src', '?'), ' '.join('.' + i.split('.')[-1] for i in use),
-                'wszystkie potwierdzily' if not bad else 'NIE potwierdzily: .' + ',.'.join(bad)))
+                'wszystkie potwierdzily' if not bad else 'NIE potwierdzily: .' + ',.'.join(bad),
+                ', od odbioru %.1f s' % (time.ticks_diff(time.ticks_ms(), rx) / 1000) if rx is not None else '',
+                ' (szybki watek)' if not in_main() else ''))
         if night or nl_eve_on():
             for ip in ips[1:]:
                 ws_send(ip, {'state': False})
@@ -2050,15 +2112,21 @@ def bthome(addr, p):
         j += 1 + n
     mac = ':'.join('%02X' % b for b in addr)
     if 0x21 in d and mac == PLAN.get('bath_motion'):
+        pid = d.get(0x00)
+        fresh = pid is not None and pid != MOT.get('pid')  # ta sama paczka przychodzi kilka razy (płytka i ucho)
+        if pid is not None:
+            MOT['pid'] = pid
         if MOT.get('ble') != d[0x21]:
             MOT['ble'] = d[0x21]
             MOT['blog'] = MOT.get('blog', 0) + 1  # licznik zmian z Bluetooth płytki (diagnostyka)
         if d[0x21] or GW_MOT['val']:
             MOT['lt'] = time.time()
         if d[0x21]:
-            if not GW_MOT['val']:
+            if not GW_MOT['val'] or (fresh and not MOT['on']):
+                # 06.12: także nowa paczka „ruch”, gdy płytka zgubiła „koniec ruchu” albo drzwi zgasiły łazienkę
                 MOT['new'] = True
-                MOT['src'] = 'bluetooth plytki'
+                MOT['src'] = 'bluetooth plytki' if not GW_MOT['val'] else 'nowa paczka czujnika'
+                MOT['rx'] = time.ticks_ms()
             MOT['t'] = time.time()  # ruch w łazience (obsługa w pętli: bath_tick)
             GW_MOT['val'] = True
         elif GW_MOT['val']:
@@ -2345,7 +2413,32 @@ def target_tick():
         log('barwa %s -> %dK %d%%: %d/%d od razu' % (room, k, dim, cmd.get('burst', 0), len(ips)))
 
 
-FT = [False]
+FTL = _thread.allocate_lock() if _thread else _NoLock()  # 06.12: szybka pętla naraz tylko w jednym wątku (i nie sama w sobie)
+
+
+def quick_thread():
+    while True:
+        try:
+            if NET[1] and time.ticks_diff(time.ticks_ms(), NET[0]) > 150:
+                QT['n'] += 1
+                fast_tick()
+        except Exception as e:
+            QT['err'] = str(e)
+        time.sleep_ms(100)
+
+
+def quick_start():
+    if not _thread:
+        log('szybki watek: brak modulu _thread, zostaje sama petla')
+        return
+    MAIN_ID[0] = _thread.get_ident()
+    try:
+        _thread.stack_size(16384)
+        _thread.start_new_thread(quick_thread, ())
+        log('szybki watek: start (drzwi i lazienka tez wtedy, gdy petla czeka na siec)')
+    except Exception as e:
+        MAIN_ID[0] = None
+        log('szybki watek: blad startu %s' % e)
 
 
 def fast_tick():
@@ -2353,9 +2446,8 @@ def fast_tick():
     Wołane między wolnymi rzeczami (arkusz, urządzenia), żeby światło w łazience nie czekało na nie.
     02.12: wołane też przed każdym wywołaniem sieciowym (nawilżacze, gniazdka, bramka), bo reguły urządzeń
     blokowały drzwi sypialni do 20 s; FT pilnuje, żeby nie wywołać się samo w sobie."""
-    if FT[0]:
+    if not FTL.acquire(0):
         return
-    FT[0] = True
     try:
         ucho_tick()
         door_tick()   # najpierw drzwi i łazienka, potem reszta (dyfuzor odpytuje gniazdko)
@@ -2366,7 +2458,16 @@ def fast_tick():
     except Exception as e:
         print('fast', e)
     finally:
-        FT[0] = False
+        FTL.release()
+    if GAS_Q and in_main():
+        while GAS_Q:
+            prm, wnt, act = GAS_Q.pop(0)
+            try:
+                res = gas(prm, wnt, act)
+                if act == 'wstalem':
+                    NOW[0] = True
+            except Exception as e:
+                log('arkusz (%s) z kolejki: blad %s' % (act, e))
 
 
 def door_tick():
@@ -4106,6 +4207,7 @@ def run():
     BOOT_T[0] = time.time()
     setup()
     ble_start()
+    quick_start()
     sync = None
     last_sync = 0
     last_rules = 0
@@ -4211,3 +4313,15 @@ def run():
         for _ in range(4):  # zamiast 1 s snu: co 0,25 s lekkie sprawdzenie łazienki (gniazda bez czekania)
             time.sleep_ms(250)
             fast_tick()
+
+
+# 06.12: te wywołania czekają na sieć: w tym czasie szybki wątek obsługuje drzwi i łazienkę
+gas = net_wrap(gas)
+trv_call = net_wrap(trv_call)
+plug_set = net_wrap(plug_set)
+plug_status = net_wrap(plug_status)
+light_on = net_wrap(light_on)
+dev_get = net_wrap(dev_get)
+dev_set = net_wrap(dev_set)
+gw_rpc = net_wrap(gw_rpc)
+gw_call = net_wrap(gw_call)
