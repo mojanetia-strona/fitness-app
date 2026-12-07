@@ -343,6 +343,7 @@ function doGet(e) {
   if (p.action === 'gym') return json_(gymEvent_(ss, p.e, p.g));
   if (p.action === 'away') return json_(awayEvent_(ss, p.e));
   if (p.action === 'przebudzenie') return json_(wakeCurtain_(ss));
+  if (p.action === 'budzmuzyka') return json_(wakeMusic_(ss)); // 07.12: koniec budzenia światłem, a ja nie wstałem
   if (p.action === 'wstalem') return json_({ ok: true, pobudka: scaleWake_(ss, p.src || 'lazienka') }); // 27.11: ruch w łazience w trakcie budzenia
   if (p.action === 'esp') { PropertiesService.getScriptProperties().setProperty('ESP_LAST', String(Date.now())); return json_(espSync_(ss, p)); } // strażnik: ostatnie zgłoszenie płytki
   if (p.action === 'panel') return json_(panelGet_(ss, p)); // panel domu dom.ldesk.pl (Panel.gs)
@@ -988,9 +989,10 @@ function scaleWake_(ss, src) {
   if (last[0].getTime() < d0 - 6 * 36e5 || last[0].getTime() >= d0 + 4 * 36e5) return false; // odłożony na noc (wczoraj od 18:00 do 4:00)
   log.appendRow([now, 'zdjęty', src || 'waga']);
   try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([now, 'pobudka z ' + (src === 'lazienka' ? 'lazienki (ruch w trakcie budzenia)' : 'wagi') + ' (telefon jeszcze na ladowarce)']); } catch (e) {}
-  // muzyka od razu (soundbar przez Spotify), żeby ruszyła zaraz po zejściu z wagi
+  // muzyka od razu (soundbar przez Spotify), żeby ruszyła zaraz po zejściu z wagi (chyba że już gra z budzenia)
   try {
-    if (morningMusic_(ss).indexOf('gra na') >= 0) PropertiesService.getScriptProperties().setProperty('MUSIC_DONE', today);
+    if (PropertiesService.getScriptProperties().getProperty('MUSIC_DONE') !== today &&
+        morningMusic_(ss).indexOf('gra na') >= 0) PropertiesService.getScriptProperties().setProperty('MUSIC_DONE', today);
   } catch (e) {}
   // zapis snu w osobnym przebiegu, żeby płytka nie czekała
   ScriptApp.newTrigger('pobudkaZWagi').timeBased().after(1000).create();
@@ -1030,6 +1032,22 @@ function awayEvent_(ss, e) {
     try { const pz = spotifyPauseBar_(); out.muzyka = pz || 'nie grala'; if (pz && lg) lg.appendRow([new Date(), 'wyjscie, muzyka: ' + pz]); } catch (x) { out.muzyka = 'blad: ' + x.message; }
   }
   return out;
+}
+
+// 07.12: płytka po pełnym rozjaśnieniu (30 min budzenia), gdy wciąż nie wstałem: poranna muzyka na soundbarze.
+// Głośność poranna (SPOTIFY_VOL, domyślnie 10). Późniejsze wstanie (telefon, waga) już jej nie restartuje (MUSIC_DONE).
+function wakeMusic_(ss) {
+  const now = new Date(), hr = Number(Utilities.formatDate(now, TZ, 'H')), today = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
+  const pr = PropertiesService.getScriptProperties();
+  let r;
+  if (hr < 4 || hr >= 13) r = 'pominiete (poza porankiem)';
+  else if (pr.getProperty('MUSIC_DONE') === today) r = 'juz grala dzis';
+  else {
+    try { r = morningMusic_(ss); } catch (e) { r = 'blad: ' + e.message; }
+    if (r.indexOf('gra na') === 0) pr.setProperty('MUSIC_DONE', today);
+  }
+  try { const lg = ss.getSheetByName('Dom'); if (lg) lg.appendRow([now, 'budzenie, muzyka: ' + r]); } catch (e) {}
+  return { ok: true, muzyka: r };
 }
 
 // 27.11: płytka w połowie budzenia światłem otwiera zasłony; ich start = godzina pobudki w aplikacji (budzi mnie ich dźwięk).

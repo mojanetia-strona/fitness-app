@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.218'
+VERSION = '1.0.219'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -424,9 +424,9 @@ def wake_pilot(p):
     return {'state': True, 'dimming': dim, 'temp': temp // 100 * 100}
 
 
-def wake_alarm_min(sync):
-    """Najwcześniejszy dzisiejszy poranny budzik z kalendarza (minuty od północy) albo None."""
-    tm = now_local()
+def wake_alarm_min(sync, tm=None):
+    """Najwcześniejszy poranny budzik z kalendarza danego dnia (domyślnie dziś; minuty od północy) albo None."""
+    tm = tm or now_local()
     today = '%04d-%02d-%02d' % (tm[0], tm[1], tm[2])
     best = None
     for a in (sync or {}).get('alarms') or []:
@@ -441,9 +441,24 @@ def wake_alarm_min(sync):
     return best
 
 
+def wake_manual(key=None):
+    """07.12: start budzenia ustawiony ręcznie w panelu na dany poranek (minuty od północy) albo None."""
+    ws = state.get('wake_set') or {}
+    return ws.get('m') if ws.get('d') == (key or day_key()) else None
+
+
+def wake_target(sync, weekend):
+    """Godzina pobudki dziś: przy ręcznym starcie budzenia koniec rozjaśniania, inaczej typowa pobudka."""
+    mm = wake_manual()
+    return mm + PLAN['wake_light_min'] if mm is not None else wake_min(sync, weekend)
+
+
 def wake_light_start(sync, weekend):
     """Kiedy dziś zacząć rozjaśnianie (minuty od północy)."""
     fade = PLAN['wake_light_min']
+    mm = wake_manual()
+    if mm is not None:
+        return mm  # 07.12: ręcznie z panelu wygrywa (także z 8 h snu i budzikiem z kalendarza)
     sa = state.get('sleep_at')
     if sa is not None:
         floor = (sa + PLAN['wake_light_sleep']) % 1440  # np. telefon odłożony 22:00 -> najwcześniej 6:15
@@ -460,11 +475,52 @@ def wake_light_start(sync, weekend):
 # Ręczne ustawienie z panelu (albo od Claude przez arkusz) ma pierwszeństwo do najbliższego zdarzenia automatyki
 # (lampka nocna, noc, pobudka, wyjście, powrót), które przejmuje sterowanie jak wcześniej.
 MAN = {}
+LAST_SYNC = [None]  # 07.12: ostatnia odpowiedź arkusza (plan budzenia dla panelu)
+
+
+def tm_at(t):
+    return time.gmtime(t + 3600 * (1 + (1 if now_local()[3] != time.gmtime(time.time() + 3600)[3] else 0)))
 
 
 def day_key_at(t):
-    tm = time.gmtime(t + 3600 * (1 + (1 if now_local()[3] != time.gmtime(time.time() + 3600)[3] else 0)))
+    tm = tm_at(t)
     return '%04d%02d%02d' % (tm[0], tm[1], tm[2])
+
+
+def next_morning():
+    """Najbliższy poranek budzenia: dziś (przed południem, gdy śpię albo jeszcze przed 4:00), inaczej jutro.
+    Zwraca (klucz dnia, czas lokalny tego dnia)."""
+    m = mins()
+    if m < 720 and (state.get('asleep') or m < 240):
+        return day_key(), now_local()
+    return day_key_at(time.time() + 86400), tm_at(time.time() + 86400)
+
+
+def wake_plan(sync):
+    """Dla panelu: [klucz dnia, start rozjaśniania w min od północy, 1 = ustawiony ręcznie]."""
+    key, tm = next_morning()
+    mm = wake_manual(key)
+    if mm is not None:
+        return [key, mm, 1]
+    weekend = tm[6] >= 5
+    if key == day_key():
+        try:
+            return [key, wake_light_start(sync, weekend), 0]
+        except Exception:
+            pass
+    # jutro: typowa pobudka dla tego dnia tygodnia, zapas jak bez pory zaśnięcia, budzik z kalendarza
+    w = (sync or {}).get('wake') or {}
+    v = (w.get('days') or {}).get(str(tm[6] + 1))
+    if v is None:
+        v = w.get('we' if weekend else 'wd')
+    if v is None:
+        v = PLAN['wake_we' if weekend else 'wake_wd']
+    fade = PLAN['wake_light_min']
+    start = max(v - fade, PLAN['wake_light_we' if weekend else 'wake_light_wd'])
+    am = wake_alarm_min(sync, tm)
+    if am is not None and am - fade < start:
+        start = am - fade
+    return [key, max(start, 0), 0]
 
 
 def man_clear(why=''):
@@ -555,10 +611,28 @@ def panel_exec(c, a):
                 AR[r]['want'] = None
                 aroma_send(r, {'c': 'sync', 'v': v})
                 log('dyfuzor %s stan ustawiony recznie: %s' % (ROOM_NAME[r], 'on' if v else 'off'))
+    elif c == 'budzenie' and 'start' in a:
+        # 07.12: ręczny start budzenia na najbliższy poranek („HH:MM”), pusty / „auto” = z powrotem automatycznie
+        key = next_morning()[0]
+        v = str(a.get('start') or '').strip()
+        m = None
+        if v and v.lower() != 'auto':
+            try:
+                m = int(v[:v.index(':')]) * 60 + int(v[v.index(':') + 1:])
+            except Exception:
+                m = None
+        if m is not None and 180 <= m < 720:
+            state['wake_set'] = {'d': key, 'm': m}
+            if state.get('no_wake') == key:
+                state['no_wake'] = None
+            log('panel: start budzenia %s recznie %d:%02d (muzyka po %d min, jesli nie wstane)' % (key, m // 60, m % 60, PLAN['wake_light_min']))
+        else:
+            state['wake_set'] = None
+            log('panel: start budzenia %s automatycznie' % key)
     elif c == 'budzenie':
         if a.get('on') is False or a.get('on') == 0 or str(a.get('on')).lower() in ('false', 'off', 'nie', '0'):
             # najbliższy poranek: dziś, jeśli jeszcze przed południem i przed pobudką, inaczej jutro
-            key = day_key() if (mins() < 720 and state.get('asleep')) else day_key_at(time.time() + 86400)
+            key = next_morning()[0]
             state['no_wake'] = key
             log('panel: bez budzenia %s (spie do oporu, dzien od wagi albo telefonu)' % key)
         else:
@@ -601,7 +675,7 @@ def panel_state():
     st = {
         'v': VERSION, 'a': 1 if state.get('asleep') else 0, 'w': 1 if state.get('away') else 0,
         'mo': 1 if morning_on() else 0, 'nl': 1 if NL.get('on') else 0, 'wl': 1 if state.get('wl') else 0,
-        'nw': state.get('no_wake'), 'tout': state.get('tout'),
+        'nw': state.get('no_wake'), 'tout': state.get('tout'), 'ws': wake_plan(LAST_SYNC[0]),
         'r': {'work': room('work'), 'salon': room('salon'), 'kitchen': room('kitchen'), 'bed': room('bed'), 'bath': room('bath')},
         'tg': {'work': light_target('work'), 'bed': light_target('bed')},
         's': [q[2] if q[2] is not None else room_temp('s', None),  # salon: Qingping, a do jego pierwszego odczytu głowica
@@ -1737,6 +1811,18 @@ def wake_half():
         log('przebudzenie: blad wysylki %s' % e)
 
 
+def wake_music():
+    """07.12: koniec rozjaśniania (pełna jasność), a ja wciąż nie wstałem: arkusz puszcza poranną muzykę na soundbarze."""
+    if not state.get('asleep') or state.get('away') or state.get('wm_day') == day_key():
+        return
+    state['wm_day'] = day_key()
+    log('budzenie: koniec rozjasniania, nie wstalem, muzyka')
+    try:
+        gas({}, action='budzmuzyka')
+    except Exception as e:
+        log('budzenie muzyka: blad wysylki %s' % e)
+
+
 def wake_light_tick():
     """Co 15 s podczas rozjaśniania: kolejny krok jasności."""
     wl = state.get('wl')
@@ -1751,6 +1837,7 @@ def wake_light_tick():
             state['wl'] = None
             state['wl_done'] = time.localtime()[2]
             log('budzenie swiatlem: pelna jasnosc (sufit)')
+            wake_music()
         elif not wl.get('half') and p >= 0.5:
             wl = dict(wl)
             wl['half'] = 1
@@ -1765,6 +1852,7 @@ def wake_light_tick():
         state['wl'] = None
         state['wl_done'] = time.localtime()[2]
         log('budzenie swiatlem: pelna jasnosc')
+        wake_music()
         return
     ok = wiz(wake_pilot(max(p, 0))) is not None
     while not ok and 'Invalid params' in str(state.get('wiz_err')) and (state.get('wiz_lvl') or 0) < 2:
@@ -3453,7 +3541,7 @@ def day_key():
 SAVE_KEYS = ('eve_ret', 'ret18', 'morn', 'night_walks', 'asleep', 'bed_off_at', 'bed_eve', 'night_on', 'bed_pause', 'air', 'wl', 'sleep_at', 'robot_ev', 'robot_day', 'wiz_lvl',
              'cur_want', 'cur_why', 'cur_state', 'cur_day', 'boost_day', 'away_ev', 'away',
              'rate_s', 'rate_b', 'heat_s', 'heat_b', 'ln_t', 'nl_seen', 'nl_eve', 'cozy', 'rates_s', 'rates_b', 'tout',
-             'no_wake', 'read_day')  # 28.11: „bez budzenia” i tryb czytania z panelu przeżywają restart (aktualizację) płytki
+             'no_wake', 'read_day', 'wake_set')  # 28.11: „bez budzenia” i tryb czytania z panelu przeżywają restart (aktualizację) płytki
 
 
 def day_num():
@@ -3711,6 +3799,8 @@ def tick_rules(sync, q):
         wm = wake_min(sync, weekend)
         am = wake_alarm_min(sync)
         we = min(wm, am) if am is not None else wm  # wczesny termin z kalendarza: ciepło na budzik
+        if wake_manual() is not None:
+            we = wm = wake_target(sync, weekend)  # 07.12: ręczny start z panelu: ciepło na koniec rozjaśniania
         for room, name, key, ok in (('s', 'salon', 'salon_morning', 'salon_heat'), ('b', 'bed', 'bed_morning', 'bed_heat')):
             if state.get('once_' + ok) == day_key() or m < we - PLAN['pre_max']:
                 continue
@@ -4227,7 +4317,7 @@ def run():
             every = 120
             if state.get('asleep'):
                 try:
-                    wm = wake_min(sync, is_weekend())
+                    wm = wake_target(sync, is_weekend())
                     if wm - 60 <= mins() < wm + 60:
                         every = 20
                 except Exception:
@@ -4242,6 +4332,8 @@ def run():
                     except Exception as e:
                         print('panel st', e)
                     sync = gas(prm)
+                    if sync:
+                        LAST_SYNC[0] = sync
                     PC['evt'] = False
                     state['sync_fail'] = 0
                     remote_cmd(sync)
