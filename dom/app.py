@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.222'
+VERSION = '1.0.223'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -3739,7 +3739,13 @@ def tick_rules(sync, q):
                     room_set('work', True, 'powrot wieczorem, klimatycznie')  # 27.11: sypialni nie zapalamy (zapalą ją drzwi)
                 else:
                     room_set('work', True, 'powrot w dzien')  # cały salon i kuchnia
-                log('powrot do domu: salon on%s' % (', wieczor' if eve else ''))
+                bed_lit = False
+                if door_open_now() and not nl_eve_on():
+                    # 08.12: drzwi sypialni otwarte (np. dla robota): przy wejściu nie będzie ich otwarcia, więc sypialnia
+                    # zapala się razem z salonem, w barwie pory
+                    room_set('bed', True, 'powrot, drzwi sypialni otwarte')
+                    bed_lit = True
+                log('powrot do domu: salon on%s%s' % (', sypialnia on (drzwi otwarte)' if bed_lit else '', ', wieczor' if eve else ''))
                 if eve and PLAN.get('kitchen_led'):
                     plug_set(PLAN['kitchen_led'], False, 'kitchen_led off (wieczor)')
                 hum_on('salon_hum', 's', None)
