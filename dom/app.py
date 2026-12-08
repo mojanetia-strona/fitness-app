@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.219'
+VERSION = '1.0.220'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -1280,6 +1280,13 @@ def room_set(room, on, why=''):
     ips = room_ips(room)
     if not ips:
         return
+    if room == 'bed' and not on and why != 'lampka nocna' and door_open_now() \
+            and not state.get('away') and not state.get('asleep') and not nl_eve_on():
+        # 08.12: przy otwartych drzwiach sypialnia nie gaśnie (np. rano bez budzenia: waga, poranek), tylko
+        # przechodzi w barwę i jasność pory; gaśnie przy zamknięciu drzwi. Wyjście i noc gaszą normalnie.
+        state['bed_hold'] = True
+        on = True
+        why = (why + ': ' if why else '') + 'drzwi otwarte, swieci do zamkniecia'
     MAN.pop(room, None)  # automatyka przejmuje pokój ustawiony ręcznie z panelu
     want = WS.setdefault('want', {})
     if on:
@@ -2756,6 +2763,11 @@ def bed_door(opened):
         if not lit:
             room_set('bed', True, 'drzwi')
     else:
+        if state.get('bed_hold'):
+            state['bed_hold'] = None
+            if not asleep and not state.get('away'):
+                room_set('bed', False, 'drzwi zamkniete: sypialnia czekala na zamkniecie')
+                return
         if (nl_eve_on() or state.get('read_day') == day_key()) and not asleep and not state.get('away'):
             reading_lamp('drzwi sypialni zamkniete, czytanie')
             return
