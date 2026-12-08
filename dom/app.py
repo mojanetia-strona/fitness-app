@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.220'
+VERSION = '1.0.221'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -4152,6 +4152,10 @@ def setup():
     log('start v%s (%s), urzadzenia: %s' % (VERSION, rc, ','.join(sorted(dev.keys()))))
     log('temperatury: salon dzien %s noc %s, sypialnia dom %s rano %s dzien %s noc %s' % (
         PLAN['salon_day'], PLAN['salon_night'], PLAN['bed_home'], PLAN['bed_morning'], PLAN['bed_day'], PLAN['bed_night']))
+    # 08.12: krótkie mignięcie prądu (2 s) płytka zgłasza jako „reset” (spadek napięcia), a nie „zasilanie”, więc
+    # stan domu się nie przywrócił. Aktualizacja i strażnik dają „programowy”/„straznik”, więc to ich nie dotyczy.
+    if rc == 'reset':
+        rc = 'zasilanie'
     SNAP['boot_rc'] = rc
     if rc == 'zasilanie':
         SNAP['restore_at'] = time.time() + 60  # urządzenia też dopiero wstają po braku prądu
@@ -4255,13 +4259,22 @@ def snap_tick():
 def restore_tick():
     if not SNAP['restore_at'] or time.time() < SNAP['restore_at']:
         return
-    SNAP['restore_at'] = 0
     try:
         with open('snap.json') as f:
             d = json.load(f)
     except Exception:
+        SNAP['restore_at'] = 0
         log('prad: brak zapisanego stanu urzadzen, nic nie przywracam')
         return
+    # 08.12: router też wstaje po braku prądu; czekamy (najwyżej 5 min od startu), aż zgłosi się większość żarówek
+    want_ips = [k[4:] for k in d if k.startswith('wiz_')]
+    seen = set(x['ip'] for x in ws_present().values())
+    n_ok = len([ip for ip in want_ips if ip in seen])
+    if want_ips and n_ok < 0.7 * len(want_ips) and time.time() - BOOT_T[0] < 300:
+        SNAP['restore_at'] = time.time() + 15
+        return
+    SNAP['restore_at'] = 0
+    log('prad: zgloszonych zarowek %d/%d, przywracam' % (n_ok, len(want_ips)))
     done = []
     # zasada „światła pierwsze” (25.11): żarówki naraz serią, dopiero potem nawilżacze i oczyszczacz
     groups = {}
