@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.221'
+VERSION = '1.0.222'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -820,8 +820,8 @@ def wiz_power_on(ip, why):
     if state.get('asleep') or state.get('wl'):
         log('klawisz: %s wrocila do sieci (%s), noc - zostaje zgaszona' % (ip[-3:], why))
         return
-    if SNAP['boot_rc'] == 'zasilanie' and time.time() - BOOT_T[0] < 180:
-        return  # brak prądu w całym mieszkaniu, nie klawisz: stan przywraca restore_tick
+    if (SNAP['boot_rc'] == 'zasilanie' and time.time() - BOOT_T[0] < 1200) or SNAP['restore_at'] or RS:
+        return  # 08.12: brak prądu w całym mieszkaniu, nie klawisz: stan sprzed przywraca restore_tick (do 20 min)
     if wiz_away(ip):
         log('klawisz: %s wrocila do sieci (%s), mnie nie ma - zostaje zgaszona' % (ip[-3:], why))
         return
@@ -1475,7 +1475,7 @@ def fb_process():
         return
     rm = list(rooms)[0]
     if rm in ('bed', 'work') and PLAN.get('lt_auto', True) and not (state.get('asleep') or state.get('wl')) \
-            and not (SNAP['boot_rc'] == 'zasilanie' and now - BOOT_T[0] < 180) and not wiz_away(ips[0]):
+            and not (SNAP['boot_rc'] == 'zasilanie' and now - BOOT_T[0] < 1200) and not RS and not wiz_away(ips[0]):
         # klawisz zasila cały pokój: zapalamy od razu wszystkie jego żarówki jedną serią (25.11, koniec „na raty”)
         WZ['hot'] = (rm, now + 30)
         room_set(rm, True, 'klawisz')
@@ -4207,7 +4207,7 @@ SNAP = {'t': 0, 'boot_rc': None, 'restore_at': 0, 'js': None}
 
 
 def snap_tick():
-    if SNAP['restore_at'] or time.time() - SNAP['t'] < 120:
+    if SNAP['restore_at'] or RS or time.time() - SNAP['t'] < 120:
         return  # czekamy na przywrócenie po braku prądu (nie zapisujemy stanu „wszystko wyłączone”)
     SNAP['t'] = time.time()
     try:
@@ -4256,63 +4256,90 @@ def snap_tick():
         print('snap save err', e)
 
 
+RS = {}  # 08.12: przywracanie po braku prądu: co jeszcze nie wróciło do stanu sprzed (ponawiane do skutku, max 20 min)
+
+
 def restore_tick():
-    if not SNAP['restore_at'] or time.time() < SNAP['restore_at']:
-        return
-    try:
-        with open('snap.json') as f:
-            d = json.load(f)
-    except Exception:
+    """08.12: po braku prądu dom wraca do stanu sprzed, do skutku: żarówki i lampki, które świeciły, zapalają się,
+    a te, które były zgaszone (także zapalone przez sam powrót prądu), gasną; gniazdka, nawilżacze i oczyszczacze tak
+    samo. Urządzenie, które jeszcze nie wstało (router, Wi-Fi), sprawdzane co 15 s, aż wróci, najdłużej 20 min."""
+    if SNAP['restore_at'] and time.time() >= SNAP['restore_at']:
         SNAP['restore_at'] = 0
-        log('prad: brak zapisanego stanu urzadzen, nic nie przywracam')
+        try:
+            with open('snap.json') as f:
+                d = json.load(f)
+        except Exception:
+            log('prad: brak zapisanego stanu urzadzen, nic nie przywracam')
+            return
+        RS.clear()
+        RS['until'] = BOOT_T[0] + 1200
+        RS['bulbs'] = {k[4:]: v for k, v in d.items() if k.startswith('wiz_') and v}
+        RS['plugs'] = {k: d[k] for k in ('lamp_salon', 'kitchen_led') if d.get(k) and PLAN.get(k)}
+        RS['devs'] = {k: d[k] for k in SNAP_DEV if d.get(k) and dev.get(k)}
+        RS['done'] = []
+        RS['at'] = 0
+        log('prad wrocil: przywracam stan sprzed (zarowki %d, gniazdka %d, urzadzenia %d)' % (
+            len(RS['bulbs']), len(RS['plugs']), len(RS['devs'])))
+    if not RS or time.time() - RS['at'] < 15:
         return
-    # 08.12: router też wstaje po braku prądu; czekamy (najwyżej 5 min od startu), aż zgłosi się większość żarówek
-    want_ips = [k[4:] for k in d if k.startswith('wiz_')]
-    seen = set(x['ip'] for x in ws_present().values())
-    n_ok = len([ip for ip in want_ips if ip in seen])
-    if want_ips and n_ok < 0.7 * len(want_ips) and time.time() - BOOT_T[0] < 300:
-        SNAP['restore_at'] = time.time() + 15
-        return
-    SNAP['restore_at'] = 0
-    log('prad: zgloszonych zarowek %d/%d, przywracam' % (n_ok, len(want_ips)))
-    done = []
-    # zasada „światła pierwsze” (25.11): żarówki naraz serią, dopiero potem nawilżacze i oczyszczacz
+    RS['at'] = time.time()
+    # światła pierwsze: żarówki, które już się zgłosiły, a mają inny stan niż przed brakiem prądu
+    pres = {x['ip']: x for x in ws_present().values()}
     groups = {}
-    for ip in [k[4:] for k in d if k.startswith('wiz_')]:
-        st = d.get('wiz_' + ip)
-        if st and st.get('state'):
-            pr = {k: v for k, v in st.items() if k != 'state'}
-            pr['state'] = True
-            groups.setdefault(json.dumps(pr), []).append(ip)
+    for ip, st in list(RS['bulbs'].items()):
+        x = pres.get(ip)
+        if ip in (PLAN.get('wiz_lamps') or []) or not x:
+            r = wiz({}, 'getPilot', ip)
+            cur = ((r or {}).get('result') or {}).get('state') if r else None
+        else:
+            cur = x['p'].get('state')
+        if cur is None:
+            continue  # jeszcze nie wróciła do sieci
+        if bool(cur) == bool(st.get('state')):
+            del RS['bulbs'][ip]
+            continue
+        pr = {k: v for k, v in st.items() if k != 'state'} if st.get('state') else {}
+        pr['state'] = bool(st.get('state'))
+        groups.setdefault(json.dumps(pr), []).append(ip)
     for pj, ips in groups.items():
         pr = json.loads(pj)
-        cmd = {'room': 'prad', 'on': True, 't0': time.time(), 'left': set(ips), 'n': len(ips), 'rs': 0, 'done': {}}
+        cmd = {'room': 'prad', 'on': pr['state'], 't0': time.time(), 'left': set(ips), 'n': len(ips), 'rs': 0, 'done': {}}
         for ip in ips:
             WS.setdefault('want', {})[ip] = {'p': pr, 'until': time.time() + 300, 'at': time.time(), 'cmd': cmd}
-            WZ['st'][ip] = True
+            WZ['st'][ip] = pr['state']
         room_burst(ips, pr, cmd)
-        done += ['%s wl' % ip[-3:] for ip in ips]
-    for key in ('lamp_salon', 'kitchen_led'):
-        st = d.get(key)
-        if st and PLAN.get(key):
-            plug_set(PLAN[key], bool(st.get('on')), 'prad: %s %s' % (key, 'wl' if st.get('on') else 'wyl'))
-    for name, keys in SNAP_DEV.items():
-        st = d.get(name)
-        if not st or not dev.get(name):
+        RS['done'] += ['%s %s' % (ip[-3:], 'wl' if pr['state'] else 'wyl') for ip in ips]
+    for key, st in list(RS['plugs'].items()):
+        if plug_set(PLAN[key], bool(st.get('on')), 'prad: %s %s' % (key, 'wl' if st.get('on') else 'wyl')):
+            del RS['plugs'][key]
+    for name, st in list(RS['devs'].items()):
+        keys = SNAP_DEV[name]
+        cur = dev_get(name, keys)
+        if cur[0] is None:
+            continue  # jeszcze nie odpowiada
+        cur = dict(zip(keys, cur))
+        if not st.get('on'):
+            if cur['on'] and not dev_set(name, 'on', False):
+                continue
+            del RS['devs'][name]
+            RS['done'].append('%s wyl' % name)
             continue
-        if st.get('on'):
-            dev_set(name, 'on', True)
-            time.sleep(2)
-            for k in keys[1:]:
-                if k == 'sp_fan' and st.get('sp_mode') != 6:
-                    continue  # bieg tylko w trybie ręcznym (inaczej przełączyłby oczyszczacz z auto)
-                if st.get(k) is not None:
-                    dev_set(name, k, st[k])
-            done.append('%s wl' % name)
-        else:
-            dev_set(name, 'on', False)
-            done.append('%s wyl' % name)
-    log('prad wrocil, przywracam stan: %s' % (', '.join(done) or 'nic'))
+        if not cur['on'] and not dev_set(name, 'on', True):
+            continue
+        ok = True
+        for k in keys[1:]:
+            if k == 'sp_fan' and st.get('sp_mode') != 6:
+                continue  # bieg tylko w trybie ręcznym (inaczej przełączyłby oczyszczacz z auto)
+            if st.get(k) is not None and cur.get(k) != st[k] and not dev_set(name, k, st[k]):
+                ok = False
+        if ok:
+            del RS['devs'][name]
+            RS['done'].append('%s wl' % name)
+    left = list(RS['bulbs']) + list(RS['plugs']) + list(RS['devs'])
+    if not left or time.time() > RS['until']:
+        log('prad: stan przywrocony: %s%s' % (', '.join(RS['done']) or 'wszystko juz bylo jak przed',
+                                             ('; NIE wrocilo: ' + ', '.join(left)) if left else ''))
+        RS.clear()
 
 
 BOOT_T = [0]
