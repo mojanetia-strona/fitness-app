@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.226'
+VERSION = '1.0.227'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -225,11 +225,30 @@ def log(msg):
 
 
 # ---------- Apps Script ----------
+# 09.12 (1.0.227): serwer domu dom.ldesk.pl zamiast Apps Script (te same akcje i odpowiedzi).
+# Serwer nie odpowiada: to samo zapytanie do Apps Script, a przez 5 min od razu tam (zapas na czas przejścia).
+SRV = ['https://dom.ldesk.pl/api/gs', 0]
+
+
 def gas(params, want=True, action='esp'):
     if not in_main():
         GAS_Q.append((params, want, action))  # 06.12: z szybkiego wątku: wyśle główna pętla
         return None
-    url = cfg['gas_url'] + '?action=' + action + '&token=' + cfg['gas_token']
+    srv = cfg.get('srv_url', SRV[0])
+    if srv and time.time() - SRV[1] > 300:
+        try:
+            j = gas_url(srv, params, want, action, 12)
+            if isinstance(j, dict) and j.get('ok') is False:
+                raise OSError(str(j.get('error'))[:40])
+            return j
+        except Exception as e:
+            SRV[1] = time.time()
+            log('serwer domu nie odpowiada (%s), na 5 min Apps Script' % repr(e)[:60])
+    return gas_url(cfg['gas_url'], params, want, action)
+
+
+def gas_url(base, params, want, action, tmo=25):
+    url = base + '?action=' + action + '&token=' + cfg['gas_token']
     for k in params:
         v = str(params[k])
         enc = ''
@@ -243,7 +262,7 @@ def gas(params, want=True, action='esp'):
     gc.collect()
     ble_pause()
     try:
-        r = requests.get(url, timeout=25)
+        r = requests.get(url, timeout=tmo)
         try:
             if not want:
                 # log: wystarczy, że arkusz przyjął zapytanie (bez czytania całej odpowiedzi, oszczędza pamięć)
