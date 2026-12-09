@@ -1031,6 +1031,7 @@ V.settings = () => {
   <div class="field mt"><label class="label" for="stok">Token</label><input id="stok" value="${esc(st.token)}" autocapitalize="off" autocorrect="off"></div>
   <div class="row mt"><button class="btn primary" data-a="saveSettings">Zapisz i sprawdź</button><button class="btn" data-a="syncNow">Wyślij teraz</button></div>
   <p class="note" id="setmsg">${S.queue.length} w kolejce · ostatnia synchronizacja: ${S.lastSync?new Date(S.lastSync).toLocaleString('pl-PL'):'jeszcze nie'}${S.syncErr?' · '+esc(S.syncErr):''}</p></div>
+  ${!ON_SERVER && /script\.google\.com/.test(st.url) ? `<h3>Nowy adres</h3><div class="panel"><p class="note">Apka przenosi się na własny serwer trening.ldesk.pl. Dane i ustawienia przejdą same, arkusz dalej dostaje kopię.</p><button class="btn primary mt" data-a="moveServer" data-confirm="1">Przenieś na trening.ldesk.pl</button></div>`:''}
   <h3>Cele diety</h3><div class="panel"><div class="grid2"><div class="field"><label class="label" for="gkcal">Kalorie od</label><input id="gkcal" inputmode="numeric" value="${DGOAL.kcal}"></div><div class="field"><label class="label" for="gkmax">Kalorie do</label><input id="gkmax" inputmode="numeric" value="${DGOAL.max}"></div>
   <div class="field"><label class="label" for="gprot">Białko (g)</label><input id="gprot" inputmode="numeric" value="${DGOAL.p}"></div></div>
   <button class="btn mt" data-a="saveGoals">Zapisz cele</button></div>
@@ -1110,6 +1111,16 @@ const A = {
     try{ const r=await fetch(S.settings.url+'?action=ping&token='+encodeURIComponent(S.settings.token)); const j=await r.json();
       msg.textContent=j.ok?('Połączono z arkuszem „'+j.name+'”.'):('Arkusz odpowiedział: '+(j.error||'błąd')); if(j.ok){ S.syncErr=null; sync(true); fetchDiet(true); } }
     catch(e){ msg.textContent='Nie udało się połączyć. Sprawdź adres i czy wdrożenie ma dostęp „Każdy”.'; } paintSync(); },
+  async moveServer(){ const msg=$('#setmsg'); const st=S.settings;
+    if(!/script\.google\.com/.test(st.url)){ msg.textContent='Najpierw połącz apkę z arkuszem.'; return; }
+    msg.textContent='Wysyłam zaległe dane do arkusza…'; S.syncErr=null; let n=0;
+    while(S.queue.length && n++<20){ await sync(true); if(S.syncErr) break; }
+    if(S.queue.length){ msg.textContent='Zostały dane w kolejce ('+S.queue.length+'). Złap zasięg i spróbuj jeszcze raz.'; return; }
+    msg.textContent='Przenoszę historię na trening.ldesk.pl (do minuty)…';
+    try{ const r=await fetch(NOWY+'/api/przenies',{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({url:st.url,token:st.token,snapshot:Object.assign({},S,{queue:[]})})}); const j=await r.json();
+      if(!j.ok) throw new Error(j.error||'błąd');
+      S.settings.moved=true; save(); location.href=NOWY+'/#zd='+encodeCode({url:NOWY+'/api/gs', token:st.token}); }
+    catch(e){ msg.textContent='Nie udało się przenieść: '+e.message; } },
   syncNow(){ S.syncErr=null; sync(true).then(()=>{ if(S.view==='settings') render(); }); },
   async pull(){ const msg=$('#setmsg'); msg.textContent='Pobieram…';
     try{ const r=await fetch(S.settings.url+'?action=pull&token='+encodeURIComponent(S.settings.token)); const j=await r.json(); if(!j.ok) throw new Error(j.error);
@@ -1224,14 +1235,34 @@ function seedDemo(){
   return s;
 }
 
+function encodeCode(o){ return btoa(unescape(encodeURIComponent(JSON.stringify(o)))); }
+/* Pierwsze otwarcie na serwerze: stan z telefonu (przeniesiony ze starej apki), a bez niego cała historia z serwera */
+async function firstLoad(){
+  const st=S.settings; if(!st.url || S.workouts.length || S.loaded) return;
+  try{
+    const r=await fetch(st.url+'?action=snapshot&token='+encodeURIComponent(st.token)); const j=await r.json();
+    if(j.ok && j.snapshot && j.snapshot.workouts){ const keep={url:st.url, token:st.token};
+      S=Object.assign(fresh(), j.snapshot); S.diet=Object.assign(fresh().diet, S.diet||{}); S.cardio=S.cardio||[]; S.customEx=S.customEx||{};
+      S.settings=Object.assign(fresh().settings, j.snapshot.settings||{}, keep, {moved:false}); S.queue=[]; S.active=S.active||null; }
+    else{ const p=await (await fetch(st.url+'?action=pull&token='+encodeURIComponent(st.token))).json();
+      if(p.ok){ S.workouts=p.workouts; S.weights=p.weights; S.measures=p.measures; S.cardio=p.cardio||[];
+        p.workouts.forEach(w=>w.ex.forEach(e=>{ if(!EX[e.exId] && !S.customEx[e.exId] && e.name) S.customEx[e.exId]={id:e.exId,name:e.name,m:e.m||'Inne',sets:3,reps:[8,12],rest:90,inc:2.5}; })); } }
+    S.loaded=true; save(); applyGoals(); render(); fetchDiet(true);
+  }catch(e){}
+}
+
 /* ============ boot ============ */
-const IS_REAL = /github\.io$|localhost$|127\.0\.0\.1$/.test(location.hostname);
+const IS_REAL = /github\.io$|ldesk\.pl$|localhost$|127\.0\.0\.1$/.test(location.hostname);
+/* 09.12.2026: apka przeniesiona na własny serwer trening.ldesk.pl. Stara kopia (GitHub Pages) po przenosinach od razu tam przechodzi. */
+const NOWY='https://trening.ldesk.pl';
+const ON_SERVER = /(^|\.)trening\.ldesk\.pl$/.test(location.hostname);
 S = load();
 if(!S){ S = IS_REAL ? fresh() : seedDemo(); save(); }
 mergeSplitWorkouts(); checkIdle(); morningPull();
 if(S.active && S.view!=='workout' && S.view!=='settings') S.view='workout';
 try{ const m=location.hash.match(/^#zd=(.+)$/); if(m){ const c=parseCode(m[1]); if(c){ S.settings.url=c.url; S.settings.token=c.token; save(); } history.replaceState(null,'',location.pathname); } }catch(e){}
-applyGoals(); render(); sync(); fetchDiet();
+if(!ON_SERVER && S.settings.moved && IS_REAL){ location.replace(NOWY+'/#zd='+encodeCode({url:NOWY+'/api/gs', token:S.settings.token})); }
+applyGoals(); render(); sync(); fetchDiet(); if(ON_SERVER) firstLoad();
 if('serviceWorker' in navigator && IS_REAL){ try{ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }catch(e){} }
 </script>
 

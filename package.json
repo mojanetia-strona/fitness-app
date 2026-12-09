@@ -1,0 +1,17 @@
+{
+  "name": "trening",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/statyczne.mjs && next dev",
+    "build": "node scripts/statyczne.mjs && next build",
+    "start": "next start -p ${PORT:-3000}"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "mysql2": "^3.24.6",
+    "next": "16.5.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
