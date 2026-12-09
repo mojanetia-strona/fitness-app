@@ -8,11 +8,11 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Serwer (09.12.2026): Next.js 16 + MySQL na Hostingerze (konto u408806291, jak Finanse i Notatki), adres trening.ldesk.pl, auto-deploy po pushu do `main`. Live check: `GET /api/health` → `{version}`. DNS w Cloudflare (A `trening`, z proxy).
 - `scripts/statyczne.mjs` przed buildem kopiuje apkę do `public/` (folder w .gitignore); service worker wydawany pod `/sw` (Cloudflare trzyma pliki .js tydzień). Przy zmianie apki podbić `VERSION` w `sw.js`.
 - Zmienne: `DATABASE_URL`, `NOTIFY_WEBHOOK` (Make 8159623, mail). Nowe urządzenie: w Ustawieniach „Wyślij kod na mój mail” (`/api/polacz`, kod na glowadzkilukasz@gmail.com). Klucze szyfrowania w `~/.trening-keys` (same się tworzą), most ldesk `lib/most.js` (wspólny z crm i note).
-- Migracje: `lib/migrations.js`. **Ostatnia: `002_raporty`. Następna wolna: `003`.** Tabele = zakładki dawnego arkusza.
+- Migracje: `lib/migrations.js`. **Ostatnia: `003_badania_pliki`. Następna wolna: `004`.** Tabele = zakładki dawnego arkusza.
 - Przed pushem `git pull --rebase`. Commity po polsku, krótko. Sekrety nigdy w repo.
 
 ## API (`app/api/gs`): zgodne 1:1 z dawnym Apps Script
-- `GET ?action=ping|pull|diet|snapshot&token=`, `POST {token, items:[{qid,type,data}]}` (typy jak `handle_` w Kod.gs), `POST {action: ean|estimate|labsScan}`. Token = token apki (ten sam co w Apps Script, sprawdzony przy przenosinach).
+- `GET ?action=ping|pull|diet|snapshot&token=`, `POST {token, items:[{qid,type,data}]}` (typy jak `handle_` w Kod.gs), `POST {action: ean|estimate|labsScan|labsUpload}`. Token = token apki (ten sam co w Apps Script, sprawdzony przy przenosinach).
 - Przenosiny: przycisk w Ustawieniach starej apki → `POST /api/przenies {url, token, snapshot}` → import całej historii z arkusza (`importuj` w `lib/arkusz.js`) i stan telefonu (`snapshot`), potem apka otwiera trening.ldesk.pl z kodem `#zd=`.
 
 ## Catering Kuchnia Vikinga (`lib/catering.js`, 09.12.2026, zamiast Make 8119069)
@@ -32,13 +32,17 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Klucz API wpisuje Łukasz w apce: Ustawienia → Claude (`claude_key` szyfrowany, test „banan 120 g” przed zapisem, zły klucz nie nadpisuje dobrego), model `claude_model` (domyślnie claude-sonnet-5-5 jak w Apps Script). GET `?action=claude`, POST `claudeZapisz`.
 - Z kluczem: `estimate` (posiłek ze słów, ten sam prompt i narzędzie) i `ean` (produkty w bazie → Open Food Facts → Claude z wyszukiwarką, zapis do `produkty`) idą przez serwer. Bez klucza dalej przez Apps Script.
 
+## Badania krwi (`lib/badania.js`, 09.12.2026, decyzja Łukasza: wgrywanie w apce zamiast folderu na Dysku)
+- Apka → Badania → „Dodaj wyniki (zdjęcie lub PDF)”: zdjęcia zmniejszane w telefonie do 2000 px, PDF do 20 MB, do 5 plików naraz → POST `labsUpload {pliki:[{nazwa, typ, dane}]}` → Claude (prompt i narzędzie 1:1 z labExtract_) → `badania`, `badania_opis`, oryginał w `badania_pliki` (łącznik go nie pokazuje). Wymaga klucza Claude.
+- Od pierwszego wgrania `badania_serwer` = 1: `zArkusza` już nie nadpisuje badań z arkusza. Folder na Dysku i labsScan w Apps Script nieużywane (stara kopia apki z GitHub Pages dalej je ma).
+
 ## Okres przejściowy (`lib/arkusz.js`)
 - Apps Script „Sterowanie domem i Żelazny Dziennik” (repo `apps-script/`, arkusz 1K0V9Jowkb7Iphea_lOn63BTfNeWy8-y5X9LCXxiI-bA) dalej prowadzi arkusz:
   - lustro: każda zmiana z apki idzie też do arkusza (tabela `lustro`, ponowienia), bo arkusz czytają raport niedzielny, zadanie Claude „Raport trenera” i dom,
   - z arkusza co ok. 4 min (tło) wraca sen i kroki ze Skrótów i z ładowarki, waga z wagi, wejścia na siłownię, badania (`zArkusza`); usunięte w apce nie wracają (`usuniete`),
-  - badania z Dysku na razie przez Apps Script (Dysk jest tam); EAN i szacowanie AI przez serwer, gdy jest klucz Claude.
+  - EAN, szacowanie AI i badania przez serwer, gdy jest klucz Claude (bez klucza EAN i AI jeszcze przez Apps Script).
 - Tło: Notatki przy swoim `/api/v1/tlo` budzą `POST /api/v1/tlo` (most).
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
-Badania z Dysku, potem koniec lustra i arkusza.
+Koniec lustra i arkusza (punkt 4), potem panel domu.

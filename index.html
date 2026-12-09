@@ -738,11 +738,12 @@ function segTabs(){ const b=S.measTab==='badania'; return `<h2>Pomiary</h2><div 
 let labBusy=false, labMsg='';
 function labsView(){
   const L=S.labs||{rows:[],notes:[]}; const rows=L.rows||[]; const st=labStatus(); const done=st.filter(x=>x.state!=='none');
-  let h=segTabs()+`<p class="lede">Wrzuć PDF albo zdjęcie wyników do folderu na Dysku i kliknij „Pobierz badania”. Badania rób rano, na czczo, 48 godzin po ostatnim ciężkim treningu.</p>`;
+  let h=segTabs()+`<p class="lede">${ON_SERVER?'Dodaj zdjęcie albo PDF wyników, apka sama je odczyta.':'Wrzuć PDF albo zdjęcie wyników do folderu na Dysku i kliknij „Pobierz badania”.'} Badania rób rano, na czczo, 48 godzin po ostatnim ciężkim treningu.</p>`;
   const next=done.length?done.map(x=>x.due).sort()[0]:null; const over=done.some(x=>x.state==='over');
   h+=`<div class="dsum"><div style="font-size:12px;color:#B9C7D0">Następne badania</div><div class="big" style="font-size:26px;margin-top:4px">${next?(over?'Po terminie':fDate(next)):'Brak wyników'}</div>
     <div style="font-size:12.5px;color:#B9C7D0;margin-top:6px">${next?(over?'Termin minął '+fDate(next)+'. Czas powtórzyć.':'Co pół roku, raz w roku HbA1c i CRP.'):'Zrób pierwsze badania z listy poniżej.'}</div></div>`;
-  h+=`<div class="row mt"><button class="btn primary" style="flex:1" data-a="labScan"${labBusy?' disabled':''}>${labBusy?'Czytam wyniki…':'Pobierz badania'}</button><a class="btn" style="flex:1" href="${esc(L.folder||'https://drive.google.com/drive/folders/1dOgnkqM5IOa_v8cAQup33SJmkBnL5RYB')}" target="_blank" rel="noopener">Folder na Dysku</a></div>`;
+  if(ON_SERVER) h+=`<div class="row mt"><button class="btn primary" style="flex:1" data-a="labPick"${labBusy?' disabled':''}>${labBusy?'Czytam wyniki…':'Dodaj wyniki (zdjęcie lub PDF)'}</button></div><input id="labfile" type="file" accept="application/pdf,image/*" multiple hidden onchange="labUpload(this.files)">`;
+  else h+=`<div class="row mt"><button class="btn primary" style="flex:1" data-a="labScan"${labBusy?' disabled':''}>${labBusy?'Czytam wyniki…':'Pobierz badania'}</button><a class="btn" style="flex:1" href="${esc(L.folder||'https://drive.google.com/drive/folders/1dOgnkqM5IOa_v8cAQup33SJmkBnL5RYB')}" target="_blank" rel="noopener">Folder na Dysku</a></div>`;
   if(labMsg) h+=`<p class="note">${esc(labMsg)}</p>`;
   const notes=(L.notes||[]).slice().sort((a,b)=>a.date<b.date?1:-1);
   if(notes.length) h+=`<h3>Komentarz · ${fDate(notes[0].date)}</h3><div class="aicom">${esc(notes[0].text)}</div><p class="note">To nie jest diagnoza. Wyniki poza normą skonsultuj z lekarzem.</p>`;
@@ -759,6 +760,27 @@ function labsView(){
     return `<div class="chk-l"><span class="n">${esc(x.n)}<span class="note" style="display:block;font-weight:400">${x.m===12?'raz w roku':'co pół roku'}${x.last?' · ostatnio '+fDate(x.last):''}</span></span>${pill}</div>`; }).join('')+`</div>`;
   if(notes.length>1) h+=`<details class="lg mt"><summary><span class="n">Wcześniejsze komentarze</span></summary><div class="rows">${notes.slice(1).map(n=>`<p class="note" style="margin:10px 0 2px"><b>${fDate(n.date)}</b></p><div class="aicom">${esc(n.text)}</div>`).join('')}</div></details>`;
   return h;
+}
+/* Wyniki badań z telefonu: zdjęcie zmniejszone do 2000 px (JPEG), PDF bez zmian; serwer czyta je przez Claude */
+function fileB64(blob){ return new Promise((ok,err)=>{ const r=new FileReader(); r.onload=()=>ok(String(r.result).split(',')[1]); r.onerror=err; r.readAsDataURL(blob); }); }
+async function labImage(f){
+  try{ const bmp=await createImageBitmap(f); const k=Math.min(1,2000/Math.max(bmp.width,bmp.height)); const c=document.createElement('canvas');
+    c.width=Math.round(bmp.width*k); c.height=Math.round(bmp.height*k); c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+    const b=await new Promise(ok=>c.toBlob(ok,'image/jpeg',0.85)); return {typ:'image/jpeg', dane:await fileB64(b)}; }
+  catch(e){ return {typ:f.type||'image/jpeg', dane:await fileB64(f)}; } }
+async function labUpload(files){
+  const st=S.settings; files=[...(files||[])].slice(0,5); if(!files.length) return;
+  labBusy=true; labMsg=''; render();
+  try{ const pliki=[]; for(const f of files){ const x=f.type==='application/pdf'?{typ:f.type, dane:await fileB64(f)}:await labImage(f); pliki.push({nazwa:f.name||'wyniki', ...x}); }
+    const ctl=new AbortController(); const to=setTimeout(()=>ctl.abort(),300000);
+    const r=await fetch(st.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:st.token,action:'labsUpload',pliki}),signal:ctl.signal}); clearTimeout(to);
+    const j=await r.json();
+    if(!j.ok) labMsg=j.error||'Nie udało się odczytać.';
+    else { const n=(j.done||[]).length; labMsg=n?('Odczytano: '+j.done.map(d=>d.n+' wyników z '+fDate(d.date)).join(', ')+'.'):'';
+      if(j.bad&&j.bad.length) labMsg+=(labMsg?' ':'')+'Nie odczytałem: '+j.bad.join('; ')+'.';
+      if(n){ toast('Dodano wyniki badań'); await fetchDiet(true); } }
+  }catch(e){ labMsg='Nie udało się wysłać. Spróbuj ponownie.'; }
+  labBusy=false; if(S.view==='measure') render();
 }
 async function labScan(){
   const st=S.settings; if(!st.url){ labMsg='Najpierw połącz apkę z arkuszem w Ustawieniach.'; render(); return; }
@@ -1218,6 +1240,7 @@ const A = {
   labGo(){ S.view='measure'; S.measTab='badania'; save(); render(); window.scrollTo(0,0); fetchDiet(true); },
   labSnooze(){ S.labSnooze=addDays(today(),7); save(); render(); },
   labScan(){ labScan(); },
+  labPick(){ const i=$('#labfile'); if(i){ i.value=''; i.click(); } },
   saveGoals(){ const k=num($('#gkcal').value), km=num($('#gkmax').value), p=num($('#gprot').value); if(!k||k<1000||k>8000) return flash($('#gkcal')); if(!km||km<k||km>9000) return flash($('#gkmax')); if(!p||p<30||p>500) return flash($('#gprot')); S.settings.kcal=k; S.settings.kcalMax=km; S.settings.protein=p; applyGoals(); save(); $('#setmsg').textContent='Zapisano cele: '+k+'–'+km+' kcal, '+p+' g białka.'; },
   restore(){ try{ const j=JSON.parse($('#restore').value); ['workouts','weights','measures'].forEach(k=>{ if(Array.isArray(j[k])) S[k]=j[k]; }); S.demo=false; save(); render(); }
     catch(e){ flash($('#restore')); } },

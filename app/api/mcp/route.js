@@ -18,7 +18,7 @@ Dieta dnia (dawna zakładka Dieta): zjedzone kcal = SUM(catering.kcal WHERE zjed
 Narzędzia: tydzien (gotowe liczby tygodnia, te same co w mailu), dane_opis i dane_sql (tylko odczyt, maks. 2000 wierszy), raport_zapisz (komentarz trenera tego tygodnia; raport wysyła się w niedzielę od 21:00).
 raport_podglad i raport_wysylka tylko na wyraźną prośbę Łukasza.`;
 
-const ZAKAZANE_TABELE = /^(settings|errors|lustro|usuniete|schema_migrations)$/i;
+const ZAKAZANE_TABELE = /^(settings|errors|lustro|usuniete|schema_migrations|badania_pliki)$/i;
 const ZAKAZANE_SQL = /\b(insert|update|delete|replace|drop|alter|create|truncate|grant|revoke|lock|unlock|call|handler|load_file|outfile|dumpfile|sleep|benchmark|get_lock|set\s+@)/i;
 
 const NARZEDZIA = [

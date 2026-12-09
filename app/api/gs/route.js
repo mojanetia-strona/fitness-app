@@ -9,6 +9,7 @@ import { cateringTeraz, cateringStan, cateringZapisz } from "@/lib/catering";
 import { raportStan, wyslijRaport } from "@/lib/raport";
 import { mcpAdres } from "@/lib/lacznik";
 import { claudeKey, estimate, offFetch, aiEan, claudeStan, claudeZapisz } from "@/lib/claude";
+import { wgrajBadania } from "@/lib/badania";
 import { setSetting } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -95,6 +96,10 @@ export async function POST(req) {
     }
     if (body.action === "estimate") return json((await claudeKey()) ? await estimate(body.text) : await gsPost({ action: "estimate", text: body.text }, 60000, s.cfg));
     if (body.action === "claudeZapisz") return json(await claudeZapisz(body.klucz));
+    if (body.action === "labsUpload") {
+      if (!(await claudeKey())) return json({ ok: false, error: "Najpierw wpisz klucz Claude w Ustawieniach." });
+      return json(await wgrajBadania(body.pliki));
+    }
     if (body.action === "labsScan") {
       const j = await gsPost({ action: "labsScan" }, 290000, s.cfg);
       wTle(() => zArkusza(true));
