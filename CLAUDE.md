@@ -8,7 +8,7 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Serwer (09.12.2026): Next.js 16 + MySQL na Hostingerze (konto u408806291, jak Finanse i Notatki), adres trening.ldesk.pl, auto-deploy po pushu do `main`. Live check: `GET /api/health` → `{version}`. DNS w Cloudflare (A `trening`, z proxy).
 - `scripts/statyczne.mjs` przed buildem kopiuje apkę do `public/` (folder w .gitignore); service worker wydawany pod `/sw` (Cloudflare trzyma pliki .js tydzień). Przy zmianie apki podbić `VERSION` w `sw.js`.
 - Zmienne: `DATABASE_URL`, `NOTIFY_WEBHOOK` (Make 8159623, mail). Nowe urządzenie: w Ustawieniach „Wyślij kod na mój mail” (`/api/polacz`, kod na glowadzkilukasz@gmail.com). Klucze szyfrowania w `~/.trening-keys` (same się tworzą), most ldesk `lib/most.js` (wspólny z crm i note).
-- Migracje: `lib/migrations.js`. **Ostatnia: `004_produkty_z_arkusza`. Następna wolna: `005`.** Tabele = zakładki dawnego arkusza.
+- Migracje: `lib/migrations.js`. **Ostatnia: `005_koniec_lustra`. Następna wolna: `006`.** Tabele = zakładki dawnego arkusza.
 - Przed pushem `git pull --rebase`. Commity po polsku, krótko. Sekrety nigdy w repo.
 
 ## API (`app/api/gs`): zgodne 1:1 z dawnym Apps Script
@@ -37,12 +37,12 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Od pierwszego wgrania `badania_serwer` = 1: `zArkusza` już nie nadpisuje badań z arkusza. Folder na Dysku i labsScan w Apps Script nieużywane (stara kopia apki z GitHub Pages dalej je ma).
 
 ## Okres przejściowy (`lib/arkusz.js`)
-- Apps Script „Sterowanie domem i Żelazny Dziennik” (repo `apps-script/`, arkusz 1K0V9Jowkb7Iphea_lOn63BTfNeWy8-y5X9LCXxiI-bA) dalej prowadzi arkusz:
-  - lustro: każda zmiana z apki idzie też do arkusza (tabela `lustro`, ponowienia), bo arkusz czytają raport niedzielny, zadanie Claude „Raport trenera” i dom,
-  - z arkusza co ok. 4 min (tło) wraca sen i kroki ze Skrótów i z ładowarki, waga z wagi, wejścia na siłownię, badania (`zArkusza`); usunięte w apce nie wracają (`usuniete`),
+- Arkusz 1K0V9Jowkb7Iphea_lOn63BTfNeWy8-y5X9LCXxiI-bA to od 09.12.2026 archiwum: **lustro wyłączone** (`lustro_wyl` = 1, migracja 005; tabela `lustro` i `wyslijLustro` zostają, ustawienie na 0 = wraca kopia zmian). Apps Script „Sterowanie domem i Żelazny Dziennik” (repo `apps-script/`) dalej wpisuje tam to, co przychodzi z domu:
+  - z arkusza co ok. 4 min (tło, `zArkusza`) wraca sen i kroki ze Skrótów i z ładowarki, waga z wagi, wejścia na siłownię; bez lustra tylko dopisuje (`scalDzienne` przez upsertDaily: ręczne wpisy z apki wygrywają; waga INSERT IGNORE), catering, jedzenie i badania z arkusza już nie wracają; usunięte w apce nie wracają (`usuniete`),
+  - do przepięcia przy przenosinach domu: Skróty (daily, gym), waga i ładowarka mają pisać prosto do serwera, wtedy koniec `zArkusza`,
   - EAN, szacowanie AI i badania przez serwer, gdy jest klucz Claude (bez klucza EAN i AI jeszcze przez Apps Script).
 - Tło: Notatki przy swoim `/api/v1/tlo` budzą `POST /api/v1/tlo` (most).
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
-Koniec lustra i arkusza (punkt 4), potem panel domu.
+Panel domu (repo dom-panel) na własny serwer; przy okazji Skróty, waga i ładowarka prosto do trening.ldesk.pl (koniec `zArkusza`).
