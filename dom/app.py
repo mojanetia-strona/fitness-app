@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.227'
+VERSION = '1.0.228'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -149,7 +149,7 @@ PLAN = {
     'wake_light_min': 30,   # tyle trwa rozjaśnianie (od ciemnego pomarańczu do jasnej bieli)
     'wake_light_wd': 420,   # zapas, gdy nie znamy pory zaśnięcia: w tygodniu start nie wcześniej niż 7:00 ...
     'wake_light_we': 480,   # ... w weekend nie wcześniej niż 8:00
-    'wake_light_sleep': 495,  # start nie wcześniej niż 8 h snu + 15 min na zaśnięcie od odłożenia telefonu
+    'wake_light_sleep': 525,  # start nie wcześniej niż 8 h 30 min snu + 15 min na zaśnięcie od zgaszenia lampki (09.12: +30 min, Łukasz)
     # --- robot sprzątający Xiaomi H50 Pro: rusza, gdy oddalę się od domu (Skrót iOS: wyjście z promienia 1,5 km) ---
     'robot': True,
     'robot_from': 420,      # najwcześniej 7:00
@@ -492,7 +492,7 @@ def wake_light_auto(sync, weekend):
     fade = PLAN['wake_light_min']
     sa = state.get('sleep_at')
     if sa is not None:
-        floor = (sa + PLAN['wake_light_sleep']) % 1440  # np. telefon odłożony 22:00 -> najwcześniej 6:15
+        floor = (sa + PLAN['wake_light_sleep']) % 1440  # np. lampka zgaszona 22:00 -> najwcześniej 6:45
     else:
         floor = PLAN['wake_light_we' if weekend else 'wake_light_wd']
     start = max(wake_min(sync, weekend) - fade, floor)
@@ -2934,6 +2934,13 @@ def bed_door(opened):
     m = mins()
     asleep = state.get('asleep')
     if opened:
+        if asleep and 240 <= m < 780 and state.get('akt_day') != day_key():
+            # 09.12: pierwsza poranna aktywność (drzwi, waga, telefon) = pobudka do nauki typowej godziny (serwer)
+            state['akt_day'] = day_key()
+            try:
+                gas({'src': 'drzwi'}, False, 'aktywnosc')
+            except Exception as e:
+                print('aktywnosc', e)
         if asleep and wake_hold() and MOT.get('wake_day') != day_key():
             MOT['wake_day'] = day_key()
             log('drzwi sypialni w trakcie budzenia: wstalem')
