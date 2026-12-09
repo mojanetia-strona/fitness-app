@@ -8,7 +8,7 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Serwer (09.12.2026): Next.js 16 + MySQL na Hostingerze (konto u408806291, jak Finanse i Notatki), adres trening.ldesk.pl, auto-deploy po pushu do `main`. Live check: `GET /api/health` → `{version}`. DNS w Cloudflare (A `trening`, z proxy).
 - `scripts/statyczne.mjs` przed buildem kopiuje apkę do `public/` (folder w .gitignore); service worker wydawany pod `/sw` (Cloudflare trzyma pliki .js tydzień). Przy zmianie apki podbić `VERSION` w `sw.js`.
 - Zmienne: `DATABASE_URL`, `NOTIFY_WEBHOOK` (Make 8159623, mail). Nowe urządzenie: w Ustawieniach „Wyślij kod na mój mail” (`/api/polacz`, kod na glowadzkilukasz@gmail.com). Klucze szyfrowania w `~/.trening-keys` (same się tworzą), most ldesk `lib/most.js` (wspólny z crm i note).
-- Migracje: `lib/migrations.js`. **Ostatnia: `001_poczatek`. Następna wolna: `002`.** Tabele = zakładki dawnego arkusza.
+- Migracje: `lib/migrations.js`. **Ostatnia: `002_raporty`. Następna wolna: `003`.** Tabele = zakładki dawnego arkusza.
 - Przed pushem `git pull --rebase`. Commity po polsku, krótko. Sekrety nigdy w repo.
 
 ## API (`app/api/gs`): zgodne 1:1 z dawnym Apps Script
@@ -20,6 +20,14 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Dane logowania wpisuje Łukasz w apce: Ustawienia → Catering (`kv_email`, `kv_haslo` szyfrowane). Codziennie od 6:17 z tła (`kv_dzien`) i „Pobierz teraz”.
 - Błąd: mail na glowadzkilukasz@gmail.com (NOTIFY_WEBHOOK) + zadanie „Naprawić: catering KV” w Notatkach (lista dom), raz dziennie; udany przebieg je odhacza.
 
+## Raport niedzielny (`lib/raport.js`, 09.12.2026, zamiast sendWeeklyReport w Apps Script)
+- Mail w niedzielę od 21:00 z tła na glowadzkilukasz@gmail.com (NOTIFY_WEBHOOK, pole `nadawca`), wygląd i liczby 1:1 z `reportHtml_`/`weekStats_` w Kod.gs. Tylko gdy `raport_wl` = 1, raz na tydzień (`raport_wyslany` = poniedziałek). Do 5 prób, potem zadanie „Naprawić: raport niedzielny” w Notatkach.
+- Komentarz trenera: tabela `raporty` (tydzien = poniedziałek), zapisuje go zadanie Claude „Raport trenera” przez łącznik.
+- Apka → Ustawienia → Raport niedzielny: stan, „Wyślij podgląd na mail”, włącz/wyłącz, „Kopiuj adres łącznika Claude” (GET `?action=raport`, POST `raportPodglad`, `raportWl`).
+
+## Łącznik Claude (`app/api/mcp`, MCP przez HTTP, wzór: crm /api/mcp/dane)
+- Adres `https://trening.ldesk.pl/api/mcp?klucz=…` (klucz `mcp_key` w settings, tworzy się sam, `lib/lacznik.js`). Narzędzia: `tydzien`, `dane_opis`, `dane_sql` (tylko odczyt, bez settings/errors/lustro/usuniete), `raport_zapisz`, `raport_podglad`, `raport_wysylka`.
+
 ## Okres przejściowy (`lib/arkusz.js`)
 - Apps Script „Sterowanie domem i Żelazny Dziennik” (repo `apps-script/`, arkusz 1K0V9Jowkb7Iphea_lOn63BTfNeWy8-y5X9LCXxiI-bA) dalej prowadzi arkusz:
   - lustro: każda zmiana z apki idzie też do arkusza (tabela `lustro`, ponowienia), bo arkusz czytają raport niedzielny, zadanie Claude „Raport trenera” i dom,
@@ -29,4 +37,4 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
-Raport niedzielny, EAN i AI, badania z Dysku, Raport trenera przez API, potem koniec lustra i arkusza.
+EAN i AI, badania z Dysku, Raport trenera przez łącznik (nowe zadanie), potem koniec lustra i arkusza.

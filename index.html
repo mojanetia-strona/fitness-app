@@ -1039,6 +1039,10 @@ V.settings = () => {
   <div class="field mt"><label class="label" for="kvhaslo">Hasło do panelu KV</label><input id="kvhaslo" type="password" autocomplete="current-password" placeholder="zostaw puste, jeśli bez zmian"></div>
   <div class="row mt"><button class="btn primary" data-a="kvSave">Zapisz i pobierz</button><button class="btn" data-a="kvNow">Pobierz teraz</button></div>
   <p class="note" id="kvmsg">Menu na 7 dni pobiera się samo codziennie rano.</p></div>`) : ''}
+  ${ON_SERVER && st.token ? (setTimeout(rapLoad,0), `<h3>Raport niedzielny</h3><div class="panel"><p class="note" id="rapstan">Sprawdzam…</p>
+  <div class="row mt"><button class="btn" data-a="rapTest">Wyślij podgląd na mail</button><button class="btn" data-a="rapWl" id="rapwl">…</button></div>
+  <button class="btn mt" data-a="rapCopy">Kopiuj adres łącznika Claude</button>
+  <p class="note" id="rapmsg">Mail w niedzielę od 21:00, komentarz trenera zapisuje Claude przez łącznik.</p></div>`) : ''}
   <h3>Cele diety</h3><div class="panel"><div class="grid2"><div class="field"><label class="label" for="gkcal">Kalorie od</label><input id="gkcal" inputmode="numeric" value="${DGOAL.kcal}"></div><div class="field"><label class="label" for="gkmax">Kalorie do</label><input id="gkmax" inputmode="numeric" value="${DGOAL.max}"></div>
   <div class="field"><label class="label" for="gprot">Białko (g)</label><input id="gprot" inputmode="numeric" value="${DGOAL.p}"></div></div>
   <button class="btn mt" data-a="saveGoals">Zapisz cele</button></div>
@@ -1127,6 +1131,17 @@ const A = {
     try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'kvTeraz'})})).json();
       m.textContent=j.ok?('Pobrano menu na '+j.dni+' dni.'):('Nie udało się: '+j.error); if(j.ok){ fetchDiet(true); kvLoad(); } }
     catch(e){ m.textContent='Brak połączenia z serwerem.'; } },
+  async rapTest(){ const m=$('#rapmsg'); m.textContent='Wysyłam podgląd…';
+    try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'raportPodglad'})})).json();
+      m.textContent=j.ok?('Podgląd poszedł na prywatny mail'+(j.komentarz?'.':' (bez komentarza trenera, jeszcze go nie ma).')):('Nie udało się: '+j.error); rapLoad(); }
+    catch(e){ m.textContent='Brak połączenia z serwerem.'; } },
+  async rapWl(){ const m=$('#rapmsg'); const wl=!RAP.wl;
+    try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'raportWl',wl})})).json();
+      m.textContent=j.ok?(j.wl?'Wysyłka włączona.':'Wysyłka wyłączona.'):('Nie udało się: '+j.error); rapLoad(); }
+    catch(e){ m.textContent='Brak połączenia z serwerem.'; } },
+  async rapCopy(){ const m=$('#rapmsg'); if(!RAP.lacznik){ m.textContent='Brak adresu, odśwież Ustawienia.'; return; }
+    try{ await navigator.clipboard.writeText(RAP.lacznik); m.textContent='Skopiowano. W Claude: Ustawienia → Łączniki → Dodaj własny łącznik, nazwa „Żelazny Dziennik”, wklej adres.'; }
+    catch(e){ m.textContent=RAP.lacznik; } },
   async mailCode(){ const msg=$('#setmsg'); msg.textContent='Wysyłam…';
     try{ const j=await (await fetch('/api/polacz',{method:'POST'})).json(); msg.textContent=j.ok?'Kod poszedł na prywatny mail. Skopiuj go i wklej w „Kod połączenia”.':j.error; }
     catch(e){ msg.textContent='Brak połączenia z serwerem.'; } },
@@ -1276,6 +1291,12 @@ function mergePull(j){
   const wd=new Set(S.weights.map(w=>w.date)); j.weights.forEach(w=>{ if(!wd.has(w.date)) S.weights.push(w); });
   const md=new Set(S.measures.map(m=>m.date)); j.measures.forEach(m=>{ if(!md.has(m.date)) S.measures.push(m); });
 }
+let RAP={};
+async function rapLoad(){ const el=$('#rapstan'); if(!el) return;
+  try{ const j=await (await fetch(S.settings.url+'?action=raport&token='+encodeURIComponent(S.settings.token))).json(); if(!$('#rapstan')) return; RAP=j.ok?j:{};
+    const o=j.ostatnio; $('#rapstan').textContent=(j.wl?'Wysyłka z aplikacji włączona':'Wysyłka z aplikacji wyłączona')+(o?' · ostatnio '+new Date(o.at).toLocaleString('pl-PL')+(o.test?' (podgląd)':''):'')+'.';
+    const b=$('#rapwl'); if(b) b.textContent=j.wl?'Wyłącz wysyłkę':'Włącz wysyłkę'; }
+  catch(e){ el.textContent='Brak połączenia z serwerem.'; } }
 async function kvLoad(){ const el=$('#kvstan'); if(!el) return;
   try{ const j=await (await fetch(S.settings.url+'?action=kv&token='+encodeURIComponent(S.settings.token))).json(); if(!$('#kvstan')) return;
     const e=$('#kvemail'); if(e && !e.value) e.value=j.email||'';

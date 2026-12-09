@@ -6,6 +6,9 @@ import { gsConfig, gsGet, gsPost, doLustra, wyslijLustro, zArkusza } from "@/lib
 import { getSetting, logError } from "@/lib/settings";
 import { tx } from "@/lib/db";
 import { cateringTeraz, cateringStan, cateringZapisz } from "@/lib/catering";
+import { raportStan, wyslijRaport } from "@/lib/raport";
+import { mcpAdres } from "@/lib/lacznik";
+import { setSetting } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -36,6 +39,7 @@ export async function GET(req) {
       return json({ ok: true, ...(await dietRange(p.from || "", p.to || "")), gym: await gymRecent() });
     }
     if (p.action === "kv") return json({ ok: true, ...(await cateringStan()) });
+    if (p.action === "raport") return json({ ok: true, ...(await raportStan()), lacznik: await mcpAdres() });
     if (p.action === "snapshot") return json({ ok: true, snapshot: JSON.parse((await getSetting("snapshot")) || "null") });
     // reszta (Skróty: daily, gym, phone; dom) na razie jak dawniej w Apps Script
     const { token, ...rest } = p;
@@ -66,6 +70,11 @@ export async function POST(req) {
     }
     if (body.action === "kvZapisz") return json(await cateringZapisz(body.email, body.haslo));
     if (body.action === "kvTeraz") return json(await cateringTeraz());
+    if (body.action === "raportPodglad") return json(await wyslijRaport({ test: true }));
+    if (body.action === "raportWl") {
+      await setSetting("raport_wl", body.wl ? "1" : "0");
+      return json({ ok: true, ...(await raportStan()) });
+    }
     if (body.action === "estimate") return json(await gsPost({ action: "estimate", text: body.text }, 60000, s.cfg));
     if (body.action === "labsScan") {
       const j = await gsPost({ action: "labsScan" }, 290000, s.cfg);

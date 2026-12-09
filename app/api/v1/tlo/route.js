@@ -1,6 +1,7 @@
 import { checkMost } from "@/lib/most";
 import { wyslijLustro, zArkusza } from "@/lib/arkusz";
 import { cateringTlo } from "@/lib/catering";
+import { raportTlo } from "@/lib/raport";
 import { logError } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +11,7 @@ export const maxDuration = 120;
 export async function POST(req) {
   if (!checkMost(req)) return Response.json({ blad: "Brak dostępu" }, { status: 401 });
   const out = {};
-  for (const [k, f] of [["catering", cateringTlo], ["lustro", wyslijLustro], ["arkusz", () => zArkusza()]]) {
+  for (const [k, f] of [["catering", cateringTlo], ["raport", raportTlo], ["lustro", wyslijLustro], ["arkusz", () => zArkusza()]]) {
     try {
       out[k] = (await f()) || "ok";
     } catch (e) {
