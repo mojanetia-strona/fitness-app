@@ -8,7 +8,7 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Serwer (09.12.2026): Next.js 16 + MySQL na Hostingerze (konto u408806291, jak Finanse i Notatki), adres trening.ldesk.pl, auto-deploy po pushu do `main`. Live check: `GET /api/health` → `{version}`. DNS w Cloudflare (A `trening`, z proxy).
 - `scripts/statyczne.mjs` przed buildem kopiuje apkę do `public/` (folder w .gitignore); service worker wydawany pod `/sw` (Cloudflare trzyma pliki .js tydzień). Przy zmianie apki podbić `VERSION` w `sw.js`.
 - Zmienne: `DATABASE_URL`, `NOTIFY_WEBHOOK` (Make 8159623, mail). Nowe urządzenie: w Ustawieniach „Wyślij kod na mój mail” (`/api/polacz`, kod na glowadzkilukasz@gmail.com). Klucze szyfrowania w `~/.trening-keys` (same się tworzą), most ldesk `lib/most.js` (wspólny z crm i note).
-- Migracje: `lib/migrations.js`. **Ostatnia: `005_koniec_lustra`. Następna wolna: `006`.** Tabele = zakładki dawnego arkusza.
+- Migracje: `lib/migrations.js`. **Ostatnia: `006_wybudzenia`. Następna wolna: `007`.** Tabele = zakładki dawnego arkusza.
 - Przed pushem `git pull --rebase`. Commity po polsku, krótko. Sekrety nigdy w repo.
 
 ## API (`app/api/gs`): zgodne 1:1 z dawnym Apps Script

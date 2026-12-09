@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.228'
+VERSION = '1.0.229'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -1574,6 +1574,7 @@ def bath_tick():
             if night:
                 state['night_walks'] = (state.get('night_walks') or 0) + 1  # nocne wyjścia do łazienki (jakość snu)
                 log('lazienka w nocy (%d. raz tej nocy)' % state['night_walks'])
+                noc_ruch('lazienka')
     elif 'bath' not in MAN and time.time() - MOT.get('lt', MOT['t']) > bath_timeout(night) and time.time() - MOT.get('chk', 0) > 20 \
             and (not GW_MOT['val'] or time.time() - MOT.get('lt', MOT['t']) > PLAN.get('bath_stuck', 1200)):
         # brak ruchu: gasimy, także gdy światło zapaliło się inaczej (klawisz, aplikacja).
@@ -2926,6 +2927,17 @@ def air_guard():
                 print('air_guard trv', e)
 
 
+def noc_ruch(src):
+    """09.12 (1.0.229): ruch w nocy (drzwi sypialni, łazienka) do serwera: liczy pobudki w nocy do aplikacji treningowej.
+    Tylko w trybie noc i przed budzeniem; to, co zaraz przechodzi w poranek, serwer sam odrzuca."""
+    if src != 'start' and (not state.get('asleep') or wake_hold()):
+        return
+    try:
+        gas({'src': src}, False, 'noc')
+    except Exception as e:
+        print('noc', e)
+
+
 def bed_door(opened):
     """27.11: drzwi sypialni (Shelly BLU Door/Window na futrynie).
     Rano w trakcie budzenia otwarcie = wstałem (pierwszy wyzwalacz poranka; łazienka, waga i telefon to zapas).
@@ -2934,6 +2946,7 @@ def bed_door(opened):
     m = mins()
     asleep = state.get('asleep')
     if opened:
+        noc_ruch('drzwi')
         if asleep and 240 <= m < 780 and state.get('akt_day') != day_key():
             # 09.12: pierwsza poranna aktywność (drzwi, waga, telefon) = pobudka do nauki typowej godziny (serwer)
             state['akt_day'] = day_key()
@@ -4027,6 +4040,7 @@ def tick_rules(sync, q):
                 state['sleep_at'] = h * 60 + mi  # pora odłożenia telefonu: od niej liczymy 8 h snu
         except Exception:
             state['sleep_at'] = mins()
+        noc_ruch('start')  # 09.12: początek nocy dla licznika pobudek w nocy (serwer)
         if PLAN.get('lamp_salon'):  # najpierw światła (25.11), urządzenia potem
             plug_set(PLAN['lamp_salon'], False, 'lampa salon off')
         if PLAN.get('kitchen_led'):

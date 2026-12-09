@@ -719,6 +719,7 @@ V.weight = () => {
 };
 function fH(h){ if(h==null||h==='') return ''; const m=Math.round(Number(h)*60); return Math.floor(m/60)+':'+String(m%60).padStart(2,'0'); }
 function pH(v){ v=String(v||'').trim(); const m=v.match(/^(\d{1,2})\s*[:.;]\s*(\d{2})$/); if(m&&v.includes(':')) return +m[1]+(+m[2])/60; return num(v); }
+function nightOf(d){ const x=S.diet.daily[d]; return x&&x.night!=null?Number(x.night):null; }
 function sleepOf(d){ return S.sleep[d]!=null?S.sleep[d]:(S.diet.daily[d]&&S.diet.daily[d].sleep!=null?S.diet.daily[d].sleep:null); }
 /* ---- badania ---- */
 const LAB_PANEL=[{g:'morfologia',n:'Morfologia',m:6},{g:'lipidogram',n:'Lipidogram',m:6},{g:'glukoza',n:'Glukoza',m:6},{g:'watroba',n:'Wątroba (ALT, AST, GGTP)',m:6},
@@ -810,7 +811,8 @@ function sleepPanel(){
   const wk=days.map(phoneNight).filter(Boolean).map(p=>{const [h,m]=p.wakeT.split(':').map(Number); return h*60+m;});
   const aw=wk.length?Math.round(wk.reduce((p,v)=>p+v,0)/wk.length):null;
   const as=a(days.map(sleepOf).filter(x=>x!=null&&x!=='')), at=a(days.map(x=>S.diet.daily[x]&&S.diet.daily[x].steps).filter(x=>x!=null&&x!==''));
-  const recent=days.filter(x=>sleepOf(x)!=null).slice(0,7);
+  const recent=days.filter(x=>sleepOf(x)!=null||nightOf(x)!=null).slice(0,7);
+  const nw=days.map(nightOf).filter(x=>x!=null), an=nw.length?nw.reduce((p,v)=>p+v,0)/nw.length:null;
   const ph=phoneNight(d); const confirmed=S.sleep[d]!=null;
   const phTxt=ph?`<div class="phn"><span>Odłożony: <b>${ph.bedT}</b> · Zdjęty: <b>${ph.wakeT}</b> · −20 min = <b>${fH(ph.h)}</b></span></div>`:'';
   return `<h3>Sen</h3><div class="panel"><p class="note" style="margin-top:0">${ph?'Sen zapisuje się sam z telefonu.':'Sen zapisuje się sam, gdy telefon leży w nocy na ładowarce. Bez tego możesz wpisać go tutaj.'}</p>
@@ -821,7 +823,8 @@ function sleepPanel(){
   <div class="strip mt"><div><div class="label">Sen śr. 7 dni</div><div class="v">${as==null?'–':fH(as)}</div></div>
     <div><div class="label">Wstajesz śr.</div><div class="v" style="font-size:22px">${aw==null?'–':Math.floor(aw/60)+':'+String(aw%60).padStart(2,'0')}</div></div>
     <div><div class="label">Kroki śr.</div><div class="v" style="font-size:22px">${at==null?'–':Math.round(at).toLocaleString('pl-PL')}</div></div></div>
-  ${recent.length?`<div class="panel list mt">${recent.map(x=>`<div class="li"><span class="d">${fD(x)}</span><span class="v">${sleepOf(x)!=null?fH(sleepOf(x)):'–'}</span></div>`).join('')}</div>`:''}`;
+  <div class="strip"><div><div class="label">Pobudki w nocy śr.</div><div class="v" style="font-size:22px">${an==null?'–':an.toFixed(1).replace('.',',')}</div></div><div></div><div></div></div>
+  ${recent.length?`<div class="panel list mt">${recent.map(x=>{const n=nightOf(x), tx=(S.diet.daily[x]&&S.diet.daily[x].nightTxt)||''; return `<div class="li"><span class="d">${fD(x)}${n!=null?`<br><span class="note" title="${esc(tx)}">${n===0?'przespana':n===1?'1 pobudka':n+(n<5?' pobudki':' pobudek')}${tx&&n?': '+esc(tx):''}</span>`:''}</span><span class="v">${sleepOf(x)!=null?fH(sleepOf(x)):'–'}</span></div>`;}).join('')}</div>`:''}`;
 }
 V.measure = () => S.measTab==='badania' ? labsView() : V.measureObw();
 V.measureObw = () => {
