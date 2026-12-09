@@ -1034,6 +1034,11 @@ V.settings = () => {
   ${st.url&&st.token?`<button class="btn mt" data-a="copyCode">Kopiuj kod połączenia</button><p class="note">Na drugim urządzeniu albo w ikonie na ekranie początkowym: wklej kod w polu „Kod połączenia” i „Zapisz i sprawdź”.</p>`:''}
   <p class="note" id="setmsg">${S.queue.length} w kolejce · ostatnia synchronizacja: ${S.lastSync?new Date(S.lastSync).toLocaleString('pl-PL'):'jeszcze nie'}${S.syncErr?' · '+esc(S.syncErr):''}</p></div>
   ${!ON_SERVER && /script\.google\.com/.test(st.url) ? `<h3>Nowy adres</h3><div class="panel"><p class="note">Apka przenosi się na własny serwer trening.ldesk.pl. Dane i ustawienia przejdą same, arkusz dalej dostaje kopię.</p><button class="btn primary mt" data-a="moveServer" data-confirm="1">Przenieś na trening.ldesk.pl</button></div>`:''}
+  ${ON_SERVER && st.token ? (setTimeout(kvLoad,0), `<h3>Catering Kuchnia Vikinga</h3><div class="panel"><p class="note" id="kvstan">Sprawdzam…</p>
+  <div class="field mt"><label class="label" for="kvemail">E-mail do panelu KV</label><input id="kvemail" type="email" autocapitalize="off" autocorrect="off" autocomplete="username"></div>
+  <div class="field mt"><label class="label" for="kvhaslo">Hasło do panelu KV</label><input id="kvhaslo" type="password" autocomplete="current-password" placeholder="zostaw puste, jeśli bez zmian"></div>
+  <div class="row mt"><button class="btn primary" data-a="kvSave">Zapisz i pobierz</button><button class="btn" data-a="kvNow">Pobierz teraz</button></div>
+  <p class="note" id="kvmsg">Menu na 7 dni pobiera się samo codziennie rano.</p></div>`) : ''}
   <h3>Cele diety</h3><div class="panel"><div class="grid2"><div class="field"><label class="label" for="gkcal">Kalorie od</label><input id="gkcal" inputmode="numeric" value="${DGOAL.kcal}"></div><div class="field"><label class="label" for="gkmax">Kalorie do</label><input id="gkmax" inputmode="numeric" value="${DGOAL.max}"></div>
   <div class="field"><label class="label" for="gprot">Białko (g)</label><input id="gprot" inputmode="numeric" value="${DGOAL.p}"></div></div>
   <button class="btn mt" data-a="saveGoals">Zapisz cele</button></div>
@@ -1113,6 +1118,15 @@ const A = {
     try{ const r=await fetch(S.settings.url+'?action=ping&token='+encodeURIComponent(S.settings.token)); const j=await r.json();
       msg.textContent=j.ok?('Połączono z „'+j.name+'”.'):('Serwer odpowiedział: '+(j.error||'błąd')); if(j.ok){ S.syncErr=null; sync(true); fetchDiet(true); if(ON_SERVER) firstLoad(); } }
     catch(e){ msg.textContent='Nie udało się połączyć. Sprawdź adres i czy wdrożenie ma dostęp „Każdy”.'; } paintSync(); },
+  async kvSave(){ const m=$('#kvmsg'); const email=$('#kvemail').value.trim(), haslo=$('#kvhaslo').value;
+    if(!haslo){ return A.kvNow(); } m.textContent='Loguję się do panelu KV…';
+    try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'kvZapisz',email,haslo})})).json();
+      $('#kvhaslo').value=''; m.textContent=j.ok?('Zapisane. Pobrano menu na '+j.dni+' dni.'):('Nie udało się: '+j.error); if(j.ok){ fetchDiet(true); kvLoad(); } }
+    catch(e){ m.textContent='Brak połączenia z serwerem.'; } },
+  async kvNow(){ const m=$('#kvmsg'); m.textContent='Pobieram menu…';
+    try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'kvTeraz'})})).json();
+      m.textContent=j.ok?('Pobrano menu na '+j.dni+' dni.'):('Nie udało się: '+j.error); if(j.ok){ fetchDiet(true); kvLoad(); } }
+    catch(e){ m.textContent='Brak połączenia z serwerem.'; } },
   async mailCode(){ const msg=$('#setmsg'); msg.textContent='Wysyłam…';
     try{ const j=await (await fetch('/api/polacz',{method:'POST'})).json(); msg.textContent=j.ok?'Kod poszedł na prywatny mail. Skopiuj go i wklej w „Kod połączenia”.':j.error; }
     catch(e){ msg.textContent='Brak połączenia z serwerem.'; } },
@@ -1262,6 +1276,11 @@ function mergePull(j){
   const wd=new Set(S.weights.map(w=>w.date)); j.weights.forEach(w=>{ if(!wd.has(w.date)) S.weights.push(w); });
   const md=new Set(S.measures.map(m=>m.date)); j.measures.forEach(m=>{ if(!md.has(m.date)) S.measures.push(m); });
 }
+async function kvLoad(){ const el=$('#kvstan'); if(!el) return;
+  try{ const j=await (await fetch(S.settings.url+'?action=kv&token='+encodeURIComponent(S.settings.token))).json(); if(!$('#kvstan')) return;
+    const e=$('#kvemail'); if(e && !e.value) e.value=j.email||'';
+    $('#kvstan').textContent=!j.ustawione?'Nie połączono z panelem KV. Wpisz e-mail i hasło.':('Połączono'+(j.ostatnio?', ostatnio '+new Date(j.ostatnio.at).toLocaleString('pl-PL')+' ('+j.ostatnio.dni+' dni)':'')+'.'); }
+  catch(e){ el.textContent='Brak połączenia z serwerem.'; } }
 function encodeCode(o){ return btoa(unescape(encodeURIComponent(JSON.stringify(o)))); }
 /* Pierwsze otwarcie na serwerze: stan z telefonu (przeniesiony ze starej apki), a bez niego cała historia z serwera */
 async function firstLoad(){

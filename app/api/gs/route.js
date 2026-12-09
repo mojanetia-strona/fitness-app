@@ -5,6 +5,7 @@ import { handle, pullAll, dietRange, gymRecent, getProduct, saveProduct } from "
 import { gsConfig, gsGet, gsPost, doLustra, wyslijLustro, zArkusza } from "@/lib/arkusz";
 import { getSetting, logError } from "@/lib/settings";
 import { tx } from "@/lib/db";
+import { cateringTeraz, cateringStan, cateringZapisz } from "@/lib/catering";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -34,6 +35,7 @@ export async function GET(req) {
       wTle(() => zArkusza());
       return json({ ok: true, ...(await dietRange(p.from || "", p.to || "")), gym: await gymRecent() });
     }
+    if (p.action === "kv") return json({ ok: true, ...(await cateringStan()) });
     if (p.action === "snapshot") return json({ ok: true, snapshot: JSON.parse((await getSetting("snapshot")) || "null") });
     // reszta (Skróty: daily, gym, phone; dom) na razie jak dawniej w Apps Script
     const { token, ...rest } = p;
@@ -62,6 +64,8 @@ export async function POST(req) {
       if (j.ok && j.product?.per100) await tx((q) => saveProduct(q, code, j.product, j.product.src || "arkusz"));
       return json(j);
     }
+    if (body.action === "kvZapisz") return json(await cateringZapisz(body.email, body.haslo));
+    if (body.action === "kvTeraz") return json(await cateringTeraz());
     if (body.action === "estimate") return json(await gsPost({ action: "estimate", text: body.text }, 60000, s.cfg));
     if (body.action === "labsScan") {
       const j = await gsPost({ action: "labsScan" }, 290000, s.cfg);

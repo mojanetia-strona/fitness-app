@@ -15,13 +15,18 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - `GET ?action=ping|pull|diet|snapshot&token=`, `POST {token, items:[{qid,type,data}]}` (typy jak `handle_` w Kod.gs), `POST {action: ean|estimate|labsScan}`. Token = token apki (ten sam co w Apps Script, sprawdzony przy przenosinach).
 - Przenosiny: przycisk w Ustawieniach starej apki → `POST /api/przenies {url, token, snapshot}` → import całej historii z arkusza (`importuj` w `lib/arkusz.js`) i stan telefonu (`snapshot`), potem apka otwiera trening.ldesk.pl z kodem `#zd=`.
 
+## Catering Kuchnia Vikinga (`lib/catering.js`, 09.12.2026, zamiast Make 8119069)
+- Panel klienta KV (panel.kuchniavikinga.pl, API jak w przeglądarce: XSRF z `/api/open/feature-flags`, logowanie, `order/active-ids`, `order/{id}`, `menus/delivery/{id}/new`), menu od dziś do +7 dni → `catering` (odhaczone „nie zjedzone” zostają) + lustro do arkusza.
+- Dane logowania wpisuje Łukasz w apce: Ustawienia → Catering (`kv_email`, `kv_haslo` szyfrowane). Codziennie od 6:17 z tła (`kv_dzien`) i „Pobierz teraz”.
+- Błąd: mail na glowadzkilukasz@gmail.com (NOTIFY_WEBHOOK) + zadanie „Naprawić: catering KV” w Notatkach (lista dom), raz dziennie; udany przebieg je odhacza.
+
 ## Okres przejściowy (`lib/arkusz.js`)
 - Apps Script „Sterowanie domem i Żelazny Dziennik” (repo `apps-script/`, arkusz 1K0V9Jowkb7Iphea_lOn63BTfNeWy8-y5X9LCXxiI-bA) dalej prowadzi arkusz:
   - lustro: każda zmiana z apki idzie też do arkusza (tabela `lustro`, ponowienia), bo arkusz czytają raport niedzielny, zadanie Claude „Raport trenera” i dom,
-  - z arkusza co ok. 4 min (tło) wraca catering (Make 8119069), sen i kroki ze Skrótów i z ładowarki, waga z wagi, wejścia na siłownię, badania (`zArkusza`); usunięte w apce nie wracają (`usuniete`),
+  - z arkusza co ok. 4 min (tło) wraca sen i kroki ze Skrótów i z ładowarki, waga z wagi, wejścia na siłownię, badania (`zArkusza`); usunięte w apce nie wracają (`usuniete`),
   - EAN, szacowanie AI i badania z Dysku na razie przez Apps Script (klucz Claude i Dysk są tam).
 - Tło: Notatki przy swoim `/api/v1/tlo` budzą `POST /api/v1/tlo` (most).
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
-Catering KV w aplikacji (zamiast Make 8119069), raport niedzielny, EAN i AI, badania z Dysku, Raport trenera przez API, potem koniec lustra i arkusza.
+Raport niedzielny, EAN i AI, badania z Dysku, Raport trenera przez API, potem koniec lustra i arkusza.
