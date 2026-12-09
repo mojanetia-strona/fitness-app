@@ -1240,6 +1240,18 @@ function seedDemo(){
   return s;
 }
 
+/* Stara kopia po przenosinach: kod połączenia dla ikony trening.ldesk.pl (ikona na iPhonie ma osobną pamięć) */
+function showMoved(){
+  const code='ZD:'+encodeCode({url:NOWY+'/api/gs', token:S.settings.token});
+  $('#main').innerHTML=`<h2>Apka jest teraz pod trening.ldesk.pl</h2>
+  <div class="panel"><p class="note">1. Skopiuj kod.<br>2. Otwórz ikonę trening.ldesk.pl → Ustawienia → wklej w „Kod połączenia” → „Zapisz i sprawdź”.</p>
+  <button class="btn primary mt" id="mvcopy">Kopiuj kod połączenia</button>
+  <div class="field mt"><textarea id="mvcode" readonly style="min-height:90px">${esc(code)}</textarea></div>
+  <p class="note" id="mvmsg"></p>
+  <a class="btn mt" href="${NOWY}/#zd=${encodeCode({url:NOWY+'/api/gs', token:S.settings.token})}">Otwórz trening.ldesk.pl w przeglądarce</a></div>`;
+  $('#mvcopy').onclick=async()=>{ try{ await navigator.clipboard.writeText(code); $('#mvmsg').textContent='Skopiowano. Teraz wklej w ikonie trening.ldesk.pl.'; }
+    catch(e){ const t=$('#mvcode'); t.focus(); t.select(); $('#mvmsg').textContent='Zaznaczyłem kod, skopiuj go ręcznie.'; } };
+}
 function encodeCode(o){ return btoa(unescape(encodeURIComponent(JSON.stringify(o)))); }
 /* Pierwsze otwarcie na serwerze: stan z telefonu (przeniesiony ze starej apki), a bez niego cała historia z serwera */
 async function firstLoad(){
@@ -1266,8 +1278,8 @@ if(!S){ S = IS_REAL ? fresh() : seedDemo(); save(); }
 mergeSplitWorkouts(); checkIdle(); morningPull();
 if(S.active && S.view!=='workout' && S.view!=='settings') S.view='workout';
 try{ const m=location.hash.match(/^#zd=(.+)$/); if(m){ const c=parseCode(m[1]); if(c){ S.settings.url=c.url; S.settings.token=c.token; save(); } history.replaceState(null,'',location.pathname); } }catch(e){}
-if(!ON_SERVER && S.settings.moved && IS_REAL){ location.replace(NOWY+'/#zd='+encodeCode({url:NOWY+'/api/gs', token:S.settings.token})); }
-applyGoals(); render(); sync(); fetchDiet(); if(ON_SERVER) firstLoad();
+if(!ON_SERVER && S.settings.moved && IS_REAL) showMoved();
+else { applyGoals(); render(); sync(); fetchDiet(); if(ON_SERVER) firstLoad(); }
 if('serviceWorker' in navigator && IS_REAL){ try{ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }catch(e){} }
 </script>
 
