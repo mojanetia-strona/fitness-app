@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.223'
+VERSION = '1.0.224'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -650,9 +650,23 @@ def panel_exec(c, a):
         log('panel: nieznane polecenie %s' % c)
 
 
+# 09.12: potwierdzenia poleceń z panelu (numer wiersza w zakładce Panel). Arkusz bez potwierdzenia wysyła je ponownie,
+# więc wykonane numery pamiętamy, żeby nie wykonać polecenia dwa razy.
+PANEL_ACK = []
+PANEL_DONE = []
+
+
 def panel_cmds(sync):
     cs = (sync or {}).get('cmds') or []
     for c in cs:
+        cid = c.get('id')
+        if cid is not None:
+            if cid not in PANEL_ACK:
+                PANEL_ACK.append(cid)
+            if cid in PANEL_DONE:
+                continue  # ponowne wysłanie (potwierdzenie nie doszło): tylko potwierdzamy jeszcze raz
+            PANEL_DONE.append(cid)
+            del PANEL_DONE[:-40]
         try:
             panel_exec(c.get('c'), c.get('a') or {})
         except Exception as e:
@@ -4389,7 +4403,12 @@ def run():
                         prm['st'] = panel_state()
                     except Exception as e:
                         print('panel st', e)
+                    prm['ackv'] = 1
+                    acked = PANEL_ACK[:]
+                    if acked:
+                        prm['ack'] = ','.join([str(x) for x in acked])
                     sync = gas(prm)
+                    del PANEL_ACK[:len(acked)]  # dopiero po udanej synchronizacji
                     if sync:
                         LAST_SYNC[0] = sync
                     PC['evt'] = False
@@ -4398,6 +4417,9 @@ def run():
                     panel_cmds(sync)
                 except Exception as e:
                     print('sync err', e)
+                    if time.time() - state.get('sync_err_at', 0) > 600:  # 09.12: widać w logu (najwyżej co 10 min)
+                        state['sync_err_at'] = time.time()
+                        log('synchronizacja z arkuszem nieudana: %s' % repr(e)[:100])
                     # brak łączności z arkuszem przez ok. 10 min: zapisz przyczynę i zrestartuj (płytka sama wraca do pracy)
                     state['sync_fail'] = state.get('sync_fail', 0) + 1
                     # brak pamięci sam nie minie (rozdrobniona pamięć): restart od razu, a nie po 10 min

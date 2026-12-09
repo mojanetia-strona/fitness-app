@@ -62,6 +62,9 @@ function panelPoke_() {
 }
 
 // Wołane z espSync_: zapisuje stan płytki i oddaje oczekujące polecenia (najwyżej 10 naraz, starsze niż 30 min odrzuca).
+// 09.12: potwierdzenia. Płytka (1.0.224+, parametr ackv=1) przy następnej synchronizacji odsyła numery wierszy, które
+// wykonała (ack=12,13). Bez potwierdzenia po 60 s polecenie idzie ponownie (najwyżej 3 razy), bo odpowiedź arkusza
+// potrafi nie dojść do płytki (8.12: „start budzenia 7:30” oznaczony jako wysłany, a płytka go nie dostała).
 function espPanel_(ss, p) {
   const pr = PropertiesService.getScriptProperties();
   if (p.st) { pr.setProperty('ESP_STATE', String(p.st).slice(0, 8000)); pr.setProperty('ESP_STATE_AT', String(Date.now())); }
@@ -70,17 +73,31 @@ function espPanel_(ss, p) {
   const n = Math.min(50, sh.getLastRow() - 1), r0 = sh.getLastRow() - n + 1;
   const rows = sh.getRange(r0, 1, n, 4).getValues();
   const cmds = [], now = Date.now(), stamp = Utilities.formatDate(new Date(), TZ, 'HH:mm:ss');
+  const ackv = p.ackv === '1', acks = String(p.ack || '').split(',').filter(x => x);
+  let sent = {}; try { sent = JSON.parse(pr.getProperty('PANEL_SENT') || '{}'); } catch (e) { }
   rows.forEach((r, i) => {
-    if (String(r[3]).trim() !== '' || !r[1]) return;
+    const row = r0 + i, id = String(row), st = String(r[3]).trim(), cell = sh.getRange(row, 4);
+    if (acks.indexOf(id) >= 0) { cell.setValue('wykonane przez płytkę ' + stamp); delete sent[id]; return; }
+    if (!r[1]) return;
     const t = r[0] instanceof Date ? r[0].getTime() : now;
-    const cell = sh.getRange(r0 + i, 4);
-    if (now - t > 30 * 60e3) { cell.setValue('za stare, pominięte'); return; }
+    let again = 0;
+    if (st !== '') {
+      const s0 = sent[id];
+      if (!ackv || !s0 || st.indexOf('wysłane') !== 0) return;
+      if (now - s0[0] < 60e3) return;
+      if (s0[1] >= 3) { cell.setValue('płytka nie potwierdziła (3 próby)'); delete sent[id]; return; }
+      again = s0[1];
+    }
+    if (now - t > 30 * 60e3) { cell.setValue('za stare, pominięte'); delete sent[id]; return; }
     if (cmds.length >= 10) return;
     let a = {};
     try { a = JSON.parse(String(r[2] || '{}')); } catch (e) { cell.setValue('złe parametry'); return; }
-    cmds.push({ c: String(r[1]).trim(), a: a });
-    cell.setValue('wysłane do płytki ' + stamp);
+    cmds.push({ c: String(r[1]).trim(), a: a, id: row });
+    if (ackv) sent[id] = [now, again + 1];
+    cell.setValue((again ? 'wysłane ponownie (' + (again + 1) + ') ' : 'wysłane do płytki ') + stamp);
   });
+  Object.keys(sent).forEach(k => { if (now - sent[k][0] > 40 * 60e3) delete sent[k]; });
+  pr.setProperty('PANEL_SENT', JSON.stringify(sent));
   return cmds.length ? { cmds: cmds } : {};
 }
 
