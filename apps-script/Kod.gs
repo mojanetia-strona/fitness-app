@@ -1236,6 +1236,7 @@ function weekStats_(ss) {
 }
 
 function sendWeeklyReport() {
+  return; // 09.12.2026: raport niedzielny wysyła aplikacja trening.ldesk.pl (lib/raport.js); kasowanie po tygodniu za zgodą Łukasza
   const ss = SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SSID'));
   const st = weekStats_(ss);
   st.labsDue = labsDue_(ss);

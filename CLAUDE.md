@@ -21,8 +21,8 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Błąd: mail na glowadzkilukasz@gmail.com (NOTIFY_WEBHOOK) + zadanie „Naprawić: catering KV” w Notatkach (lista dom), raz dziennie; udany przebieg je odhacza.
 
 ## Raport niedzielny (`lib/raport.js`, 09.12.2026, zamiast sendWeeklyReport w Apps Script)
-- Mail w niedzielę od 21:00 z tła na glowadzkilukasz@gmail.com (NOTIFY_WEBHOOK, pole `nadawca`), wygląd i liczby 1:1 z `reportHtml_`/`weekStats_` w Kod.gs. Tylko gdy `raport_wl` = 1, raz na tydzień (`raport_wyslany` = poniedziałek). Do 5 prób, potem zadanie „Naprawić: raport niedzielny” w Notatkach.
-- Komentarz trenera: tabela `raporty` (tydzien = poniedziałek), zapisuje go zadanie Claude „Raport trenera” przez łącznik.
+- Mail w niedzielę od 21:00 z tła na glowadzkilukasz@gmail.com (NOTIFY_WEBHOOK, pole `nadawca` = „Żelazny Dziennik”), wygląd i liczby 1:1 z `reportHtml_`/`weekStats_` w Kod.gs. Tylko gdy `raport_wl` = 1, raz na tydzień (`raport_wyslany` = poniedziałek). Do 5 prób, potem zadanie „Naprawić: raport niedzielny” w Notatkach.
+- Komentarz trenera: tabela `raporty` (tydzien = poniedziałek), zapisuje go zadanie Claude „Raport trenera (niedziela, aplikacja)” (trig_01Qa4NrRZJs5FjpB6Egk89X3, niedziela 19:33) przez łącznik. Stare zadanie do arkusza (trig_01TMM8csdMqdcd2KyjyQqsEe) i `sendWeeklyReport` w Apps Script (`return` na początku) wyłączone 09.12.2026, kasowanie po tygodniu za zgodą.
 - Apka → Ustawienia → Raport niedzielny: stan, „Wyślij podgląd na mail”, włącz/wyłącz, „Kopiuj adres łącznika Claude” (GET `?action=raport`, POST `raportPodglad`, `raportWl`).
 
 ## Łącznik Claude (`app/api/mcp`, MCP przez HTTP, wzór: crm /api/mcp/dane)
@@ -37,4 +37,4 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
-EAN i AI, badania z Dysku, Raport trenera przez łącznik (nowe zadanie), potem koniec lustra i arkusza.
+EAN i AI, badania z Dysku, potem koniec lustra i arkusza.
