@@ -1452,6 +1452,7 @@ function labsDue_(ss) {
 // Całodniowe wpadają rano (od 7:00). Wymaga usługi Tasks API (Usługi → Tasks). Wyzwalacz co 5 min: uruchom raz zadaniaUstaw.
 const TASKS_CAL = 'Zadania', TASKS_LIST = 'zadania', TASKS_ALLDAY_HOUR = 7;
 function zadaniaZKalendarza() {
+  return; // 09.12.2026: wyłączone (kalendarz „Zadania” nieużywany, zadania w Notatkach). Wyzwalacz do usunięcia po tygodniu.
   const cal = CalendarApp.getCalendarsByName(TASKS_CAL)[0];
   if (!cal) return;
   const props = PropertiesService.getScriptProperties();

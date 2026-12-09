@@ -5,7 +5,7 @@
 //  - Qingping nie podaje danych w 2 kolejnych odczytach stanu,
 //  - nawilżacz / oczyszczacz / robot „nie odpowiada” co najmniej 3 razy w ciągu godziny (pojedyncze zrywy Wi-Fi pomija),
 //  - bateria zasłony poniżej 15%.
-// Awaria = mail na glowadzkilukasz@gmail.com + zadanie na liście „zadania”. Gdy problem zniknie: zadanie odhacza się samo, bez maila.
+// Awaria = mail na glowadzkilukasz@gmail.com + zadanie naprawy (Notatki przez CRM, gdy jest CRM_KEY; inaczej Google Tasks). Gdy problem zniknie: zadanie odhacza się samo, bez maila.
 // Wymaga usługi Tasks API (jest już włączona dla zadań z kalendarza). Uruchom raz z edytora: straznikUstaw.
 
 const STRAZ_TO = 'glowadzkilukasz@gmail.com';
@@ -61,26 +61,44 @@ function straznik() {
   straznikZglos_(problems);
 }
 
+// Zadania naprawy (09.12.2026): prosto do Notatek (note.ldesk.pl) przez CRM, gdy we właściwościach skryptu jest CRM_KEY
+// (klucz API CRM, ten sam co w Make). Bez klucza jak dawniej: lista „zadania” w Google Tasks.
+function straznikNotatki_(pola) {
+  const key = PropertiesService.getScriptProperties().getProperty('CRM_KEY');
+  if (!key) return false;
+  const r = UrlFetchApp.fetch('https://crm.ldesk.pl/api/v1/zadania', { method: 'post', payload: pola, headers: { 'X-Api-Key': key }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('CRM zadania: HTTP ' + r.getResponseCode());
+  return true;
+}
+
 function straznikZglos_(problems) {
   const props = PropertiesService.getScriptProperties();
   const open = JSON.parse(props.getProperty('STRAZ_OPEN') || '{}');
-  const listId = zadaniaListaId_();
+  const notatki = !!props.getProperty('CRM_KEY');
+  const listId = notatki ? null : zadaniaListaId_();
   // nowe awarie: mail + zadanie
   Object.keys(problems).forEach(k => {
     if (open[k]) return;
     const p = problems[k];
-    MailApp.sendEmail({ to: STRAZ_TO, subject: 'Dom: ' + p.t, body: p.d + '\n\nZadanie naprawy jest na liście „zadania”. Gdy problem zniknie, odhaczy się samo.', name: 'Strażnik domu' });
+    MailApp.sendEmail({ to: STRAZ_TO, subject: 'Dom: ' + p.t, body: p.d + '\n\nZadanie naprawy jest na liście zadań. Gdy problem zniknie, odhaczy się samo.', name: 'Strażnik domu' });
     let id = null;
-    if (listId) {
-      try { id = Tasks.Tasks.insert({ title: 'Naprawić: ' + p.t.toLowerCase(), notes: p.d + '\n(mail „Dom: ' + p.t + '” wysłany ' + Utilities.formatDate(new Date(), TZ, 'd.MM HH:mm') + ')' }, listId).id; } catch (e) { }
+    const tytul = 'Naprawić: ' + p.t.toLowerCase();
+    if (notatki) {
+      try { straznikNotatki_({ akcja: 'dodaj', tytul: tytul, opis: 'mail „Dom: ' + p.t + '”', lista: 'dom', klucz: 'straz_' + k }); id = 'n:straz_' + k; } catch (e) { }
+    } else if (listId) {
+      try { id = Tasks.Tasks.insert({ title: tytul, notes: p.d + '\n(mail „Dom: ' + p.t + '” wysłany ' + Utilities.formatDate(new Date(), TZ, 'd.MM HH:mm') + ')' }, listId).id; } catch (e) { }
     }
     open[k] = id || true;
   });
   // naprawione: zadanie odhaczone, bez maila
   Object.keys(open).forEach(k => {
     if (problems[k]) return;
-    if (listId && typeof open[k] === 'string') {
-      try { Tasks.Tasks.patch({ status: 'completed' }, listId, open[k]); } catch (e) { }
+    const v = open[k];
+    if (typeof v === 'string' && v.indexOf('n:') === 0) {
+      try { straznikNotatki_({ akcja: 'zamknij', klucz: v.slice(2) }); } catch (e) { return; }
+    } else if (typeof v === 'string') {
+      const lid = zadaniaListaId_();
+      if (lid) { try { Tasks.Tasks.patch({ status: 'completed' }, lid, v); } catch (e) { } }
     }
     delete open[k];
   });
