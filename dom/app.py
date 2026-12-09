@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.225'
+VERSION = '1.0.226'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -610,8 +610,12 @@ def panel_exec(c, a):
             elif k in ('light', 'aroma'):
                 log('dyfuzor %s %s, panel%s' % (ROOM_NAME[r], k, '' if aroma_send(r, {'c': k}) else ' (brak plytki)'))
             elif k == 'lvl':
-                aroma_send(r, {'c': 'level', 'l': int(a.get('l', 1))})
-                log('dyfuzor %s poziom %s, panel' % (ROOM_NAME[r], a.get('l', 1)))
+                AR[r]['lvl_want'] = int(a.get('l', 1))
+                if aroma_phase(r):  # 09.12: jeszcze się włącza: poziom po pierwszym psiknięciu
+                    log('dyfuzor %s poziom %s po wlaczeniu, panel' % (ROOM_NAME[r], a.get('l', 1)))
+                else:
+                    aroma_send(r, {'c': 'level', 'l': int(a.get('l', 1))})
+                    log('dyfuzor %s poziom %s, panel' % (ROOM_NAME[r], a.get('l', 1)))
             elif k == 'timer':
                 aroma_send(r, {'c': 'timer', 'v': int(a.get('v', 1))})
                 log('dyfuzor %s timer %sh, panel' % (ROOM_NAME[r], a.get('v', 1)))
@@ -685,6 +689,102 @@ def panel_exec(c, a):
 # więc wykonane numery pamiętamy, żeby nie wykonać polecenia dwa razy.
 PANEL_ACK = []
 PANEL_DONE = []
+# 09.12 (1.0.226): polecenia prosto z serwera dom.ldesk.pl (podpisane, przez przekierowanie portu), bez arkusza.
+# Szybki wątek tylko je przyjmuje, wykonuje główna pętla (fast_tick w głównym wątku, zwykle w ciągu 0,25 s).
+PANEL_Q = []
+PQ_BUSY = [False]
+SIGS = []  # ostatnie podpisy (to samo zapytanie drugi raz = odrzucone)
+EPOCH_OFF = 0 if time.gmtime(0)[0] == 1970 else 946684800  # MicroPython bywa liczony od 2000 r.
+
+
+def hmac256(key, msg):
+    import hashlib
+    k = key.encode() if isinstance(key, str) else key
+    if len(k) > 64:
+        k = hashlib.sha256(k).digest()
+    k = k + b'\x00' * (64 - len(k))
+    o = bytes([x ^ 0x5c for x in k])
+    i = bytes([x ^ 0x36 for x in k])
+    return hashlib.sha256(o + hashlib.sha256(i + msg).digest()).digest()
+
+
+def unq(s):
+    """Dekodowanie %XX i + z adresu (bajty -> tekst UTF-8)."""
+    b = bytearray()
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch == 37 and len(s) - i >= 3:  # '%XX'
+            try:
+                b.append(int(s[i + 1:i + 3], 16))
+                i += 3
+                continue
+            except Exception:
+                pass
+        b.append(32 if ch == 43 else ch)
+        i += 1
+    return bytes(b).decode()
+
+
+def signed_req(req):
+    """GET /cmd?t=..&c=..&a=..&s=.. albo /stan?t=..&s=..: podpis HMAC-SHA256 (klucz = token panelu)
+    z tekstu „t|ścieżka|c|a” (c i a w postaci z adresu). Zwraca (ścieżka, {parametry}) albo None."""
+    try:
+        line = req.split(b'\r\n', 1)[0].split(b' ')
+        target = line[1]
+        q = target.find(b'?')
+        path, qs = (target[:q], target[q + 1:]) if q >= 0 else (target, b'')
+        if path not in (b'/cmd', b'/stan'):
+            return None
+        p = {}
+        for kv in qs.split(b'&'):
+            e = kv.find(b'=')
+            if e > 0:
+                p[kv[:e]] = kv[e + 1:]
+        t = int(p.get(b't', b'0'))
+        if abs(time.time() + EPOCH_OFF - t) > 120:
+            return None
+        msg = str(t).encode() + b'|' + path + b'|' + p.get(b'c', b'') + b'|' + p.get(b'a', b'')
+        import binascii
+        sig = binascii.hexlify(hmac256(cfg.get('gas_token') or '', msg))
+        if not cfg.get('gas_token') or sig != p.get(b's', b''):
+            return None
+        if sig in SIGS:
+            return None
+        SIGS.append(sig)
+        del SIGS[:-30]
+        return path, {'c': unq(p.get(b'c', b'')), 'a': unq(p.get(b'a', b''))}
+    except Exception as e:
+        print('podpis', e)
+        return None
+
+
+QUICK_OK = ('dyfuzor', 'swiatla', 'lampa')  # te może wykonać szybki wątek, gdy pętla czeka na sieć (jak drzwi)
+
+
+def panel_q_run(top=False):
+    """Polecenia z serwera. Główny wątek: wszystkie, ale tylko z samej pętli (top=True), nie ze środka innej operacji.
+    Szybki wątek (pętla czeka na arkusz albo urządzenia): tylko dyfuzor i światła, żeby nie czekały kilkunastu sekund."""
+    if not PANEL_Q or PQ_BUSY[0] or (in_main() and not top):
+        return
+    PQ_BUSY[0] = True
+    try:
+        while PANEL_Q:
+            c, a, t0 = PANEL_Q[0]
+            if not in_main() and c not in QUICK_OK:
+                break
+            PANEL_Q.pop(0)
+            if c == 'aktualizuj':
+                log('panel: sprawdzam nowa wersje (serwer)')
+                check_update()
+                continue
+            try:
+                panel_exec(c, a)
+                print('serwer: %s wykonane po %.1f s' % (c, time.time() - t0))
+            except Exception as e:
+                log('panel blad %s: %s' % (c, e))
+    finally:
+        PQ_BUSY[0] = False
 
 
 def panel_cmds(sync):
@@ -706,17 +806,23 @@ def panel_cmds(sync):
         NOW[0] = True  # od razu kolejna synchronizacja: panel zobaczy nowy stan po kilku sekundach
 
 
-def panel_state():
-    """Zwięzły stan domu dla panelu (wysyłany przy synchronizacji, ok. 500 znaków)."""
+def panel_state(live=False):
+    """Zwięzły stan domu dla panelu (wysyłany przy synchronizacji, ok. 500 znaków).
+    live=True: na żądanie serwera (szybki wątek), bez dopytywania lamp przez sieć."""
     def room(r):
         if r in SUB:
-            mine = [x for mac, x in WS['seen'].items() if mac[-4:].lower() in SUB[r]]
+            mine = [x for mac, x in list(WS['seen'].items()) if mac[-4:].lower() in SUB[r]]
         else:
-            mine = [x for mac, x in WS['seen'].items() if room_of(mac) == r]
+            mine = [x for mac, x in list(WS['seen'].items()) if room_of(mac) == r]
         lit = [x for x in mine if x['t'] and x['p'].get('state')]  # ostatni znany stan (t=0: jeszcze nie odpowiedziała)
         p = lit[0]['p'] if lit else {}
         return [len(lit), len(mine), p.get('temp'), p.get('dimming'), 1 if (('work' if r in SUB else r) in MAN) else 0]
     q = state.get('q') or (None, None, None, None)
+    if live:  # bez odpytywania głowic przez sieć: ostatni znany odczyt
+        def room_temp(r, _q):
+            return (TCUR.get(ROOM_TRV[r]) or (0, None))[1]
+    else:
+        room_temp = globals()['room_temp']
     st = {
         'v': VERSION, 'a': 1 if state.get('asleep') else 0, 'w': 1 if state.get('away') else 0,
         'mo': 1 if morning_on() else 0, 'nl': 1 if NL.get('on') else 0, 'wl': 1 if state.get('wl') else 0,
@@ -728,7 +834,8 @@ def panel_state():
         'b': [room_temp('b', None), state.get('trv_bed') or TTGT.get('bed')],  # sypialnia: odczyt z głowicy najwyżej co 5 min
         'rh': q[0], 'pm': q[1], 'co2': q[3], 'm': [k for k in MAN],
         'ar': {r: [1 if AR[r].get('on') else 0, AR[r].get('lvl'), int(time.time() - AR[r]['seen']) if AR[r].get('seen') else None,
-                   int(time.time() - AR[r]['spray_t']) if AR[r].get('spray_t') else None, AR[r].get('pwr')] for r in AR},
+                   int(time.time() - AR[r]['spray_t']) if AR[r].get('spray_t') else None, AR[r].get('pwr'),
+                   aroma_phase(r), AR[r].get('want'), AR[r].get('lvl_want')] for r in AR},
     }
     lamps = {}
     for key in ('lamp_salon', 'kitchen_led', 'desk_light'):
@@ -736,7 +843,7 @@ def panel_state():
         if not ip:
             continue
         c = LSW.get(ip)
-        if not c or time.time() - c[1] > 120:  # starszy niż 2 min: dopytaj (zmiana z Google Home albo ręczna)
+        if (not c or time.time() - c[1] > 120) and not live:  # starszy niż 2 min: dopytaj (Google Home albo ręcznie)
             light_on(ip)
             c = LSW.get(ip)
         lamps[key] = (1 if c[0] else 0) if c else None
@@ -2599,6 +2706,8 @@ def fast_tick():
         print('fast', e)
     finally:
         FTL.release()
+    if PANEL_Q:
+        panel_q_run()  # 09.12: polecenia z serwera (szybki wątek tylko dyfuzor i światła), poza blokadą: drzwi dalej działają
     if GAS_Q and in_main():
         while GAS_Q:
             prm, wnt, act = GAS_Q.pop(0)
@@ -2660,9 +2769,26 @@ def http_tick():
             break
         try:
             c.settimeout(1)
-            req = c.recv(256)
+            req = c.recv(1024)
             src = _a[0] if isinstance(_a, tuple) else ''
             if not (src.startswith('192.168.100.') and src != '192.168.100.1'):
+                # 09.12: serwer dom.ldesk.pl: podpisane /cmd (polecenie od razu) i /stan (stan na żywo)
+                sr = signed_req(req) if (b'GET /cmd?' in req[:12] or b'GET /stan?' in req[:12]) else None
+                if sr:
+                    if sr[0] == b'/cmd':
+                        try:
+                            a = json.loads(sr[1]['a'] or '{}')
+                        except Exception:
+                            a = None
+                        if a is None or not sr[1]['c']:
+                            body = b'{"ok":0,"error":"zle parametry"}'
+                        else:
+                            PANEL_Q.append((sr[1]['c'], a, time.time()))
+                            body = ('{"ok":1,"q":%d}' % len(PANEL_Q)).encode()
+                    else:
+                        body = b'{"ok":1,"st":' + panel_state(True).encode() + b'}'
+                    (c.sendall if hasattr(c, 'sendall') else c.send)(('HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n' % len(body)).encode() + body)
+                    continue
                 # z internetu (przekierowanie portu na routerze): tylko /teraz z tokenem, najwyżej co 10 s
                 tok = cfg.get('gas_token') or ''
                 if (tok and b'/teraz' in req and ('k=' + tok).encode() in req
@@ -3068,16 +3194,42 @@ def aroma_retry_tick():
                     plug_set(ip, True, 'dyfuzor %s: prad on (ponownie, gniazdko nie potwierdzilo)' % ROOM_NAME[r])
                 elif st and (a.get('seen') or 0) > a['pwr_t']:
                     a['on_at'] = None
-                    aroma_send(r, {'c': 'on', 'l': a.get('lvl_want') or aroma_level(r)})  # prąd potwierdzony, płytka żyje
-                    log('dyfuzor %s: gniazdko potwierdzilo prad (%.1f W), wysylam ON/OFF' % (ROOM_NAME[r], st[1] or 0))
+                    # 09.12: ON/OFF i od razu najczęstszy poziom (co 1 min): pierwsze psiknięcie w ciągu ok. minuty
+                    # potwierdza, że podczerwień trafiła; dopiero wtedy właściwy poziom (aroma_verify w tej funkcji)
+                    aroma_send(r, {'c': 'on', 'l': 6})
+                    log('dyfuzor %s: gniazdko potwierdzilo prad, wysylam ON/OFF (sprawdzam psikniecie)' % ROOM_NAME[r])
                     a['on_t'] = now
-                    a['chk_at'] = now + 45
-        if a.get('chk_at') and now >= a['chk_at']:
-            a['chk_at'] = None
-            st = plug_status(ip)
-            if st:
-                a['w'] = st[1]
-                log('dyfuzor %s: pobor %.2f W (45 s po wlaczeniu)' % (ROOM_NAME[r], st[1] or 0))
+                    a['vf'] = {'t': now, 't0': now, 'n': 1, 'l2': now + 5, 'w_t': 0}
+        vf = a.get('vf')
+        if vf and ip:
+            if not a.get('want'):
+                a['vf'] = None
+            else:
+                if vf.get('l2') and now >= vf['l2'] and not a.get('pend'):
+                    vf['l2'] = None
+                    aroma_send(r, {'c': 'level', 'l': 6})  # poziom drugi raz (bez szkody), gdyby pierwszy nie trafił
+                if now - vf['w_t'] >= 4:
+                    vf['w_t'] = now
+                    st = plug_status(ip)
+                    if st and st[0] and (st[1] or 0) > 1:
+                        a['vf'] = None
+                        a['spray_t'] = now
+                        a['fix_n'] = 0
+                        lv = a.get('lvl_want') or aroma_level(r)
+                        aroma_send(r, {'c': 'level', 'l': lv})
+                        log('dyfuzor %s: psika (%d s od ON/OFF), poziom L%d' % (ROOM_NAME[r], now - vf['t0'], lv))
+                    elif now - vf['t'] > 100:
+                        if vf['n'] < 3:
+                            # bez psiknięcia na najczęstszym poziomie = dyfuzor nie włączył się: ON/OFF jeszcze raz
+                            vf['n'] += 1
+                            vf['t'] = now
+                            vf['l2'] = now + 5
+                            aroma_send(r, {'c': 'on', 'l': 6, 'f': 1})
+                            log('dyfuzor %s: brak psikniecia po ON/OFF, wysylam ponownie (%d/3)' % (ROOM_NAME[r], vf['n']))
+                        else:
+                            a['vf'] = None
+                            a['on_t'] = now
+                            log('dyfuzor %s: 3 x ON/OFF bez psikniecia: podczerwien nie trafia albo dyfuzor nie reaguje' % ROOM_NAME[r])
         ts = a.get('test')
         if ts and ip and now - a.get('ts_t', 0) >= 2:
             a['ts_t'] = now
@@ -3098,7 +3250,7 @@ def aroma_retry_tick():
         # 01.12 (test): psiknięcie = ok. 3,5 W przez 30 s, przerwa i wyłączony = 0 W. Gdy dyfuzor ma chodzić, co 5 s
         # sprawdzamy pobór; brak psiknięcia dłużej niż przerwa poziomu + 2 min = podczerwień nie trafiła -> ponowne włączenie.
         per = 15 if a.get('want') else 60
-        if ip and now - a.get('w_t', 0) >= per and not a.get('on_at') and not a.get('test'):
+        if ip and now - a.get('w_t', 0) >= per and not a.get('on_at') and not a.get('test') and not a.get('vf'):
             a['w_t'] = now
             st = plug_status(ip)
             if st:
@@ -3177,6 +3329,11 @@ def aroma(r, on, why='', lvl=None, force=False):
     a = AR[r]
     if on and state.get(pm_key(r)):
         lvl = pm_lvl(r)  # 01.12: przy wysokim PM włącza się, ale rzadziej
+    if on and a.get('want') and (a.get('on_at') or a.get('vf')):
+        # 09.12: już się włącza (prąd, start dyfuzora, sprawdzanie psiknięcia): drugie kliknięcie nie zaczyna od nowa
+        a['lvl_want'] = lvl or aroma_level(r)
+        log('dyfuzor %s: juz sie wlacza (L%d)%s' % (ROOM_NAME[r], a['lvl_want'], (', ' + why) if why else ''))
+        return
     rec = air(r) if on else None
     if rec:  # 28.11: okno otwarte, włączy się dopiero po zamknięciu
         rec = dict(rec)
@@ -3191,6 +3348,7 @@ def aroma(r, on, why='', lvl=None, force=False):
             ar_['aroma'] = False
             air_put(r, ar_)
     a['want'] = on
+    a['vf'] = None
     if on:
         a['lvl_want'] = lvl or aroma_level(r)
     ip = PLAN.get('aroma_plug', {}).get(r)
@@ -3225,6 +3383,12 @@ def aroma(r, on, why='', lvl=None, force=False):
                                  '' if ok else ' (plytka jeszcze sie nie zglosila, wysle po zgloszeniu)'))
 
 
+def aroma_phase(r):
+    """Dla panelu: 1 = prąd podany, dyfuzor wstaje; 2 = ON/OFF wysłane, czekam na pierwsze psiknięcie; 0 = nic."""
+    a = AR[r]
+    return 1 if a.get('on_at') else 2 if a.get('vf') else 0
+
+
 def aroma_set_lvl(r, l, why=''):
     """Zmiana poziomu dyfuzora, który już chodzi (np. biuro o 19:00 na L1)."""
     a = AR[r]
@@ -3234,6 +3398,8 @@ def aroma_set_lvl(r, l, why=''):
     if not PLAN.get('aroma') or not running or a.get('lvl_want') == l:
         return
     a['lvl_want'] = l
+    if a.get('on_at') or a.get('vf'):
+        return  # 09.12: jeszcze się włącza: poziom ustawi się po pierwszym psiknięciu
     aroma_send(r, {'c': 'level', 'l': l})
     log('dyfuzor %s L%d%s' % (ROOM_NAME[r], l, (', ' + why) if why else ''))
 
@@ -4413,6 +4579,7 @@ def run():
     while True:
         wdt.feed()
         try:
+            panel_q_run(True)
             force = NOW[0]
             NOW[0] = False
             if not BOOT_T[1:] and time.time() - BOOT_T[0] > 45:  # 26.11: raz po starcie, gdy żarówki już się zgłosiły (stan dla panelu)
@@ -4519,6 +4686,7 @@ def run():
         for _ in range(4):  # zamiast 1 s snu: co 0,25 s lekkie sprawdzenie łazienki (gniazda bez czekania)
             time.sleep_ms(250)
             fast_tick()
+            panel_q_run(True)  # 09.12: polecenia z serwera dom.ldesk.pl
 
 
 # 06.12: te wywołania czekają na sieć: w tym czasie szybki wątek obsługuje drzwi i łazienkę
