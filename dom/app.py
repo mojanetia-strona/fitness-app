@@ -149,7 +149,7 @@ PLAN = {
     'wake_light_min': 30,   # tyle trwa rozjaśnianie (od ciemnego pomarańczu do jasnej bieli)
     'wake_light_wd': 420,   # zapas, gdy nie znamy pory zaśnięcia: w tygodniu start nie wcześniej niż 7:00 ...
     'wake_light_we': 480,   # ... w weekend nie wcześniej niż 8:00
-    'wake_light_sleep': 525,  # start nie wcześniej niż 8 h 30 min snu + 15 min na zaśnięcie od zgaszenia lampki (09.12: +30 min, Łukasz)
+    'wake_light_sleep': 555,  # start nie wcześniej niż 9 h snu + 15 min na zaśnięcie od zgaszenia lampki (09.12, Łukasz)
     # --- robot sprzątający Xiaomi H50 Pro: rusza, gdy oddalę się od domu (Skrót iOS: wyjście z promienia 1,5 km) ---
     'robot': True,
     'robot_from': 420,      # najwcześniej 7:00
@@ -492,7 +492,7 @@ def wake_light_auto(sync, weekend):
     fade = PLAN['wake_light_min']
     sa = state.get('sleep_at')
     if sa is not None:
-        floor = (sa + PLAN['wake_light_sleep']) % 1440  # np. lampka zgaszona 22:00 -> najwcześniej 6:45
+        floor = (sa + PLAN['wake_light_sleep']) % 1440  # np. lampka zgaszona 22:00 -> najwcześniej 7:15
     else:
         floor = PLAN['wake_light_we' if weekend else 'wake_light_wd']
     start = max(wake_min(sync, weekend) - fade, floor)
