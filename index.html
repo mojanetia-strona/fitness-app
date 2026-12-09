@@ -1030,6 +1030,7 @@ V.settings = () => {
   <div class="field mt"><label class="label" for="surl">Adres aplikacji Apps Script</label><input id="surl" value="${esc(st.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off"></div>
   <div class="field mt"><label class="label" for="stok">Token</label><input id="stok" value="${esc(st.token)}" autocapitalize="off" autocorrect="off"></div>
   <div class="row mt"><button class="btn primary" data-a="saveSettings">Zapisz i sprawdź</button><button class="btn" data-a="syncNow">Wyślij teraz</button></div>
+  ${st.url&&st.token?`<button class="btn mt" data-a="copyCode">Kopiuj kod połączenia</button><p class="note">Na drugim urządzeniu albo w ikonie na ekranie początkowym: wklej kod w polu „Kod połączenia” i „Zapisz i sprawdź”.</p>`:''}
   <p class="note" id="setmsg">${S.queue.length} w kolejce · ostatnia synchronizacja: ${S.lastSync?new Date(S.lastSync).toLocaleString('pl-PL'):'jeszcze nie'}${S.syncErr?' · '+esc(S.syncErr):''}</p></div>
   ${!ON_SERVER && /script\.google\.com/.test(st.url) ? `<h3>Nowy adres</h3><div class="panel"><p class="note">Apka przenosi się na własny serwer trening.ldesk.pl. Dane i ustawienia przejdą same, arkusz dalej dostaje kopię.</p><button class="btn primary mt" data-a="moveServer" data-confirm="1">Przenieś na trening.ldesk.pl</button></div>`:''}
   <h3>Cele diety</h3><div class="panel"><div class="grid2"><div class="field"><label class="label" for="gkcal">Kalorie od</label><input id="gkcal" inputmode="numeric" value="${DGOAL.kcal}"></div><div class="field"><label class="label" for="gkmax">Kalorie do</label><input id="gkmax" inputmode="numeric" value="${DGOAL.max}"></div>
@@ -1109,8 +1110,11 @@ const A = {
   async saveSettings(){ const code=$('#scode')&&$('#scode').value.trim(); if(code){ const c=parseCode(code); if(!c) return flash($('#scode')); $('#surl').value=c.url; $('#stok').value=c.token; }
     S.settings.url=$('#surl').value.trim(); S.settings.token=$('#stok').value.trim(); save(); const msg=$('#setmsg'); msg.textContent='Sprawdzam połączenie…';
     try{ const r=await fetch(S.settings.url+'?action=ping&token='+encodeURIComponent(S.settings.token)); const j=await r.json();
-      msg.textContent=j.ok?('Połączono z arkuszem „'+j.name+'”.'):('Arkusz odpowiedział: '+(j.error||'błąd')); if(j.ok){ S.syncErr=null; sync(true); fetchDiet(true); } }
+      msg.textContent=j.ok?('Połączono z „'+j.name+'”.'):('Serwer odpowiedział: '+(j.error||'błąd')); if(j.ok){ S.syncErr=null; sync(true); fetchDiet(true); if(ON_SERVER) firstLoad(); } }
     catch(e){ msg.textContent='Nie udało się połączyć. Sprawdź adres i czy wdrożenie ma dostęp „Każdy”.'; } paintSync(); },
+  async copyCode(){ const code='ZD:'+encodeCode({url:S.settings.url, token:S.settings.token}); const msg=$('#setmsg');
+    try{ await navigator.clipboard.writeText(code); msg.textContent='Skopiowano kod połączenia.'; }
+    catch(e){ const el=$('#scode'); el.value=code; el.focus(); el.select(); msg.textContent='Kod jest w polu „Kod połączenia”. Skopiuj go ręcznie.'; } },
   async moveServer(){ const msg=$('#setmsg'); const st=S.settings;
     if(!/script\.google\.com/.test(st.url)){ msg.textContent='Najpierw połącz apkę z arkuszem.'; return; }
     msg.textContent='Wysyłam zaległe dane do arkusza…'; S.syncErr=null; let n=0;
