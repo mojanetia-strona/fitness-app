@@ -347,6 +347,7 @@ function doGet(e) {
   if (p.action === 'wstalem') return json_({ ok: true, pobudka: scaleWake_(ss, p.src || 'lazienka') }); // 27.11: ruch w łazience w trakcie budzenia
   if (p.action === 'esp') { PropertiesService.getScriptProperties().setProperty('ESP_LAST', String(Date.now())); return json_(espSync_(ss, p)); } // strażnik: ostatnie zgłoszenie płytki
   if (p.action === 'panel') return json_(panelGet_(ss, p)); // panel domu dom.ldesk.pl (Panel.gs)
+  if (p.action === 'dom') return json_(domBridge_(ss, p)); // 09.12: most dla serwera domu (Panel.gs)
   if (p.action === 'ean') return json_(eanLookup_(ss, p.code)); // test z przeglądarki
   if (p.action === 'diet') return json_(Object.assign({ ok: true }, dietRange_(ss, p.from || '', p.to || ''), { gym: gymRecent_(ss) }));
   return json_({ ok: true, name: ss.getName() });

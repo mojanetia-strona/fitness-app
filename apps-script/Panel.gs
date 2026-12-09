@@ -147,3 +147,47 @@ function panelTestSzturchniecia() {
   const r = UrlFetchApp.fetch(PANEL_POKE + getToken_(), { muteHttpExceptions: true });
   Logger.log('kod ' + r.getResponseCode() + ': ' + r.getContentText());
 }
+
+/* ================= MOST DLA SERWERA DOMU (dom.ldesk.pl, 09.12.2026) ================= */
+// Serwer domu przejmuje płytkę, skróty i panel. Tu zostaje tylko to, czego serwer jeszcze nie robi sam:
+// Spotify (muzyka) i kalendarz (budziki), polecenia wpisane przez Claude do zakładki „Panel”, jednorazowy eksport danych.
+// ?action=dom&token=…&op=rano|pc|powrot&prev=out|pauza|budziki|kolejka|eksport|straznik_wyl|straznik_wl
+function domBridge_(ss, p) {
+  const op = String(p.op || ''), pr = PropertiesService.getScriptProperties();
+  if (op === 'rano') return wakeMusic_(ss);
+  if (op === 'pc') return { ok: true, muzyka: pcOnMusicOff_(ss) };
+  if (op === 'powrot') return { ok: true, muzyka: returnMusic_(ss, { e: String(p.prev || '') }) };
+  if (op === 'pauza') { let r = null; try { r = spotifyPauseBar_(); } catch (e) { r = 'blad ' + e.message; } return { ok: true, muzyka: r || 'nie grala' }; }
+  if (op === 'budziki') {
+    const now = new Date();
+    return { ok: true, budziki: calendarAlarms_(now, Number(Utilities.formatDate(now, TZ, 'H'))) };
+  }
+  if (op === 'kolejka') { // polecenia wpisane do zakładki (np. przez Claude): serwer wysyła je prosto do płytki
+    const sh = ss.getSheetByName(PANEL_SHEET), out = [];
+    if (!sh || sh.getLastRow() < 2) return { ok: true, cmds: out };
+    const n = Math.min(30, sh.getLastRow() - 1), r0 = sh.getLastRow() - n + 1, now = Date.now();
+    const stamp = Utilities.formatDate(new Date(), TZ, 'HH:mm:ss');
+    sh.getRange(r0, 1, n, 4).getValues().forEach((r, i) => {
+      if (!r[1] || String(r[3]).trim() !== '') return;
+      const cell = sh.getRange(r0 + i, 4), t = r[0] instanceof Date ? r[0].getTime() : now;
+      if (now - t > 30 * 60e3) { cell.setValue('za stare, pominięte'); return; }
+      let a = {}; try { a = JSON.parse(String(r[2] || '{}')); } catch (e) { cell.setValue('złe parametry'); return; }
+      out.push({ c: String(r[1]).trim(), a: a, id: r0 + i, z: String(r[4] || '') });
+      cell.setValue('przekazane do serwera domu ' + stamp);
+    });
+    return { ok: true, cmds: out };
+  }
+  if (op === 'eksport') {
+    const rows = (name, cols, n) => { const sh = ss.getSheetByName(name); if (!sh || sh.getLastRow() < 2) return []; const k = Math.min(n || 5000, sh.getLastRow() - 1);
+      return sh.getRange(sh.getLastRow() - k + 1, 1, k, cols).getValues().filter(r => r[0] instanceof Date).map(r => [r[0].getTime()].concat(r.slice(1).map(String))); };
+    const prop = k => { try { return JSON.parse(pr.getProperty(k) || 'null'); } catch (e) { return null; } };
+    return { ok: true, telefon: rows('Telefon', 3), silownia: rows('Siłownia', 3, 300), log: rows('Dom', 2, 600),
+      away: prop('AWAY_LAST'), wake_curtain: prop('WAKE_CURTAIN'), alarms: prop('ALARMS_NEXT'), music_done: pr.getProperty('MUSIC_DONE') };
+  }
+  if (op === 'straznik_wyl' || op === 'straznik_wl') { // strażnik domu działa teraz na serwerze; panelTick też niepotrzebny
+    ScriptApp.getProjectTriggers().filter(t => ['straznik', 'panelTick'].indexOf(t.getHandlerFunction()) >= 0).forEach(t => ScriptApp.deleteTrigger(t));
+    if (op === 'straznik_wl') { ScriptApp.newTrigger('straznik').timeBased().everyMinutes(10).create(); ScriptApp.newTrigger('panelTick').timeBased().everyMinutes(1).create(); }
+    return { ok: true, wyzwalacze: ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction()) };
+  }
+  return { ok: false, error: 'nieznane op' };
+}

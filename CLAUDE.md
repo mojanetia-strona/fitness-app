@@ -44,5 +44,9 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Tło: Notatki przy swoim `/api/v1/tlo` budzą `POST /api/v1/tlo` (most).
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
+## Serwer domu (dom.ldesk.pl, 09.12.2026)
+- Repo `dom-panel`: płytka, Skróty iPhone'a i panel mówią do niego zamiast do Apps Script. Dane treningowe wpisuje tu przez most: POST `/api/v1/dom` {typ: waga (pierwsze ważenie dnia, INSERT IGNORE) | dzienne (sen, kroki, położył/wstał, src; kg = nadpisuje) | silownia (t, e, g; usun = przejazd obok)}.
+- Apps Script `Panel.gs` → `domBridge_` (`?action=dom&op=…`): most dla serwera domu (Spotify, budziki z kalendarza, polecenia z zakładki Panel, eksport, wyłączenie strażnika).
+
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
 Panel domu (repo dom-panel) na własny serwer; przy okazji Skróty, waga i ładowarka prosto do trening.ldesk.pl (koniec `zArkusza`).
