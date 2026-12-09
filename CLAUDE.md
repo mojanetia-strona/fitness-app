@@ -7,7 +7,7 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - `index.html` = cała apka (PWA, dane najpierw na telefonie, kolejka zmian). Ten sam plik działa na GitHub Pages (stara kopia, po przenosinach sama przechodzi na nowy adres) i na serwerze.
 - Serwer (09.12.2026): Next.js 16 + MySQL na Hostingerze (konto u408806291, jak Finanse i Notatki), adres trening.ldesk.pl, auto-deploy po pushu do `main`. Live check: `GET /api/health` → `{version}`. DNS w Cloudflare (A `trening`, z proxy).
 - `scripts/statyczne.mjs` przed buildem kopiuje apkę do `public/` (folder w .gitignore); service worker wydawany pod `/sw` (Cloudflare trzyma pliki .js tydzień). Przy zmianie apki podbić `VERSION` w `sw.js`.
-- Zmienne: `DATABASE_URL`. Klucze szyfrowania w `~/.trening-keys` (same się tworzą), most ldesk `lib/most.js` (wspólny z crm i note).
+- Zmienne: `DATABASE_URL`, `NOTIFY_WEBHOOK` (Make 8159623, mail). Nowe urządzenie: w Ustawieniach „Wyślij kod na mój mail” (`/api/polacz`, kod na glowadzkilukasz@gmail.com). Klucze szyfrowania w `~/.trening-keys` (same się tworzą), most ldesk `lib/most.js` (wspólny z crm i note).
 - Migracje: `lib/migrations.js`. **Ostatnia: `001_poczatek`. Następna wolna: `002`.** Tabele = zakładki dawnego arkusza.
 - Przed pushem `git pull --rebase`. Commity po polsku, krótko. Sekrety nigdy w repo.
 

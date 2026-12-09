@@ -1025,7 +1025,7 @@ async function lookupEan(code){
 V.settings = () => {
   const st=S.settings;
   return `<h2>Ustawienia</h2><p class="lede">Połączenie z Twoim arkuszem Google. Dane zawsze są najpierw na telefonie.</p>
-  ${ON_SERVER && !st.token ? `<div class="panel mt" style="border-left:4px solid #EE1264"><p class="note" style="margin:0">Ta ikona nie jest jeszcze połączona. Otwórz trening.ldesk.pl w Safari → Ustawienia → „Kopiuj kod połączenia” i wklej go tutaj.</p></div>`:''}
+  ${ON_SERVER && !st.token ? `<div class="panel mt" style="border-left:4px solid #EE1264"><p class="note" style="margin:0">Ta ikona nie jest jeszcze połączona. Wyślij sobie kod na prywatny mail i wklej go poniżej w „Kod połączenia”.</p><button class="btn primary mt" data-a="mailCode">Wyślij kod na mój mail</button></div>`:''}
   <div class="panel"><div class="field"><label class="label" for="scode">Kod połączenia</label><input id="scode" placeholder="Wklej kod ZD:… od Claude" autocapitalize="off" autocorrect="off"></div>
   <p class="note">Kod uzupełni adres i token. Możesz też wpisać je ręcznie.</p>
   <div class="field mt"><label class="label" for="surl">Adres aplikacji Apps Script</label><input id="surl" value="${esc(st.url)}" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" autocorrect="off"></div>
@@ -1113,6 +1113,9 @@ const A = {
     try{ const r=await fetch(S.settings.url+'?action=ping&token='+encodeURIComponent(S.settings.token)); const j=await r.json();
       msg.textContent=j.ok?('Połączono z „'+j.name+'”.'):('Serwer odpowiedział: '+(j.error||'błąd')); if(j.ok){ S.syncErr=null; sync(true); fetchDiet(true); if(ON_SERVER) firstLoad(); } }
     catch(e){ msg.textContent='Nie udało się połączyć. Sprawdź adres i czy wdrożenie ma dostęp „Każdy”.'; } paintSync(); },
+  async mailCode(){ const msg=$('#setmsg'); msg.textContent='Wysyłam…';
+    try{ const j=await (await fetch('/api/polacz',{method:'POST'})).json(); msg.textContent=j.ok?'Kod poszedł na prywatny mail. Skopiuj go i wklej w „Kod połączenia”.':j.error; }
+    catch(e){ msg.textContent='Brak połączenia z serwerem.'; } },
   async copyCode(){ const code='ZD:'+encodeCode({url:S.settings.url, token:S.settings.token}); const msg=$('#setmsg');
     try{ await navigator.clipboard.writeText(code); msg.textContent='Skopiowano kod połączenia.'; }
     catch(e){ const el=$('#scode'); el.value=code; el.focus(); el.select(); msg.textContent='Kod jest w polu „Kod połączenia”. Skopiuj go ręcznie.'; } },
