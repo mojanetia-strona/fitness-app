@@ -45,7 +45,7 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
 ## Serwer domu (dom.ldesk.pl, 09.12.2026)
-- Repo `dom-panel`: płytka, Skróty iPhone'a i panel mówią do niego zamiast do Apps Script. Dane treningowe wpisuje tu przez most: POST `/api/v1/dom` {typ: waga (pierwsze ważenie dnia, INSERT IGNORE) | dzienne (sen, kroki, położył/wstał, src; kg = nadpisuje) | silownia (t, e, g; usun = przejazd obok)}.
+- Repo `dom-panel`: płytka, Skróty iPhone'a i panel mówią do niego zamiast do Apps Script. Dane treningowe wpisuje tu przez most: POST `/api/v1/dom` {typ: waga (pierwsze ważenie dnia, INSERT IGNORE) | dzienne (sen, kroki, położył/wstał, src; kg = nadpisuje) | silownia (t, e, g; usun = przejazd obok) | noc (data, wybudzenia, opis: pobudki w nocy → `codziennie.wybudzenia`, w apce Waga → Sen: średnia z 7 dni i godziny przy dniach)}.
 - Apps Script `Panel.gs` → `domBridge_` (`?action=dom&op=…`): most dla serwera domu (Spotify, budziki z kalendarza, polecenia z zakładki Panel, eksport, wyłączenie strażnika).
 
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
