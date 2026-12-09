@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.224'
+VERSION = '1.0.225'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -447,10 +447,16 @@ def wake_manual(key=None):
     return ws.get('m') if ws.get('d') == (key or day_key()) else None
 
 
+def wake_offset(key=None):
+    """09.12: przesunięcie automatycznego startu budzenia z panelu (minuty, np. +15 / -30), 0 = bez zmian."""
+    ws = state.get('wake_set') or {}
+    return int(ws.get('off') or 0) if ws.get('d') == (key or day_key()) and ws.get('m') is None else 0
+
+
 def wake_target(sync, weekend):
-    """Godzina pobudki dziś: przy ręcznym starcie budzenia koniec rozjaśniania, inaczej typowa pobudka."""
+    """Godzina pobudki dziś: przy ręcznym starcie budzenia koniec rozjaśniania, inaczej typowa pobudka (+ przesunięcie)."""
     mm = wake_manual()
-    return mm + PLAN['wake_light_min'] if mm is not None else wake_min(sync, weekend)
+    return mm + PLAN['wake_light_min'] if mm is not None else wake_min(sync, weekend) + wake_offset()
 
 
 def wake_light_start(sync, weekend):
@@ -459,6 +465,12 @@ def wake_light_start(sync, weekend):
     mm = wake_manual()
     if mm is not None:
         return mm  # 07.12: ręcznie z panelu wygrywa (także z 8 h snu i budzikiem z kalendarza)
+    return max(wake_light_auto(sync, weekend) + wake_offset(), 0)  # 09.12: automat ± przesunięcie z panelu
+
+
+def wake_light_auto(sync, weekend):
+    """Automatyczny start rozjaśniania (bez ustawień z panelu)."""
+    fade = PLAN['wake_light_min']
     sa = state.get('sleep_at')
     if sa is not None:
         floor = (sa + PLAN['wake_light_sleep']) % 1440  # np. telefon odłożony 22:00 -> najwcześniej 6:15
@@ -497,15 +509,18 @@ def next_morning():
 
 
 def wake_plan(sync):
-    """Dla panelu: [klucz dnia, start rozjaśniania w min od północy, 1 = ustawiony ręcznie]."""
+    """Dla panelu: [klucz dnia, start rozjaśniania w min od północy, tryb 0 auto / 1 sztywna godzina / 2 auto z przesunięciem,
+    przesunięcie w min]."""
     key, tm = next_morning()
     mm = wake_manual(key)
     if mm is not None:
-        return [key, mm, 1]
+        return [key, mm, 1, 0]
+    off = wake_offset(key)
+    mode = 2 if off else 0
     weekend = tm[6] >= 5
     if key == day_key():
         try:
-            return [key, wake_light_start(sync, weekend), 0]
+            return [key, max(wake_light_auto(sync, weekend) + off, 0), mode, off]
         except Exception:
             pass
     # jutro: typowa pobudka dla tego dnia tygodnia, zapas jak bez pory zaśnięcia, budzik z kalendarza
@@ -520,7 +535,7 @@ def wake_plan(sync):
     am = wake_alarm_min(sync, tm)
     if am is not None and am - fade < start:
         start = am - fade
-    return [key, max(start, 0), 0]
+    return [key, max(start + off, 0), mode, off]
 
 
 def man_clear(why=''):
@@ -611,6 +626,22 @@ def panel_exec(c, a):
                 AR[r]['want'] = None
                 aroma_send(r, {'c': 'sync', 'v': v})
                 log('dyfuzor %s stan ustawiony recznie: %s' % (ROOM_NAME[r], 'on' if v else 'off'))
+    elif c == 'budzenie' and 'przesun' in a:
+        # 09.12: przesunięcie automatycznego startu (łącznie, w minutach, np. 30 = pół godziny później); 0 = automatycznie
+        key = next_morning()[0]
+        try:
+            off = int(a.get('przesun') or 0)
+        except Exception:
+            off = 0
+        off = max(-180, min(180, off))
+        if off:
+            state['wake_set'] = {'d': key, 'off': off}
+            if state.get('no_wake') == key:
+                state['no_wake'] = None
+            log('panel: start budzenia %s automatycznie %+d min' % (key, off))
+        else:
+            state['wake_set'] = None
+            log('panel: start budzenia %s automatycznie' % key)
     elif c == 'budzenie' and 'start' in a:
         # 07.12: ręczny start budzenia na najbliższy poranek („HH:MM”), pusty / „auto” = z powrotem automatycznie
         key = next_morning()[0]
@@ -3833,6 +3864,9 @@ def tick_rules(sync, q):
         we = min(wm, am) if am is not None else wm  # wczesny termin z kalendarza: ciepło na budzik
         if wake_manual() is not None:
             we = wm = wake_target(sync, weekend)  # 07.12: ręczny start z panelu: ciepło na koniec rozjaśniania
+        elif wake_offset():
+            we += wake_offset()  # 09.12: przesunięcie z panelu: ciepło też później / wcześniej
+            wm += wake_offset()
         for room, name, key, ok in (('s', 'salon', 'salon_morning', 'salon_heat'), ('b', 'bed', 'bed_morning', 'bed_heat')):
             if state.get('once_' + ok) == day_key() or m < we - PLAN['pre_max']:
                 continue
