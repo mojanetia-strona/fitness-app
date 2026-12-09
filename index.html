@@ -1043,6 +1043,10 @@ V.settings = () => {
   <div class="row mt"><button class="btn" data-a="rapTest">Wyślij podgląd na mail</button><button class="btn" data-a="rapWl" id="rapwl">…</button></div>
   <button class="btn mt" data-a="rapCopy">Kopiuj adres łącznika Claude</button>
   <p class="note" id="rapmsg">Mail w niedzielę od 21:00, komentarz trenera zapisuje Claude przez łącznik.</p></div>`) : ''}
+  ${ON_SERVER && st.token ? (setTimeout(clLoad,0), `<h3>Claude (AI)</h3><div class="panel"><p class="note" id="clstan">Sprawdzam…</p>
+  <div class="field mt"><label class="label" for="clkey">Klucz API Claude</label><input id="clkey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="sk-ant-…"></div>
+  <button class="btn primary mt" data-a="clSave">Zapisz i sprawdź</button>
+  <p class="note" id="clmsg">Szacowanie posiłków i kody kreskowe. Bez klucza robi to jeszcze arkusz.</p></div>`) : ''}
   <h3>Cele diety</h3><div class="panel"><div class="grid2"><div class="field"><label class="label" for="gkcal">Kalorie od</label><input id="gkcal" inputmode="numeric" value="${DGOAL.kcal}"></div><div class="field"><label class="label" for="gkmax">Kalorie do</label><input id="gkmax" inputmode="numeric" value="${DGOAL.max}"></div>
   <div class="field"><label class="label" for="gprot">Białko (g)</label><input id="gprot" inputmode="numeric" value="${DGOAL.p}"></div></div>
   <button class="btn mt" data-a="saveGoals">Zapisz cele</button></div>
@@ -1130,6 +1134,10 @@ const A = {
   async kvNow(){ const m=$('#kvmsg'); m.textContent='Pobieram menu…';
     try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'kvTeraz'})})).json();
       m.textContent=j.ok?('Pobrano menu na '+j.dni+' dni.'):('Nie udało się: '+j.error); if(j.ok){ fetchDiet(true); kvLoad(); } }
+    catch(e){ m.textContent='Brak połączenia z serwerem.'; } },
+  async clSave(){ const m=$('#clmsg'); const klucz=$('#clkey').value.trim(); if(!klucz) return flash($('#clkey')); m.textContent='Sprawdzam klucz…';
+    try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'claudeZapisz',klucz})})).json();
+      $('#clkey').value=''; m.textContent=j.ok?('Zapisane. Test: banan 120 g ≈ '+j.kcal+' kcal.'):('Nie udało się: '+j.error); clLoad(); }
     catch(e){ m.textContent='Brak połączenia z serwerem.'; } },
   async rapTest(){ const m=$('#rapmsg'); m.textContent='Wysyłam podgląd…';
     try{ const j=await (await fetch(S.settings.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:S.settings.token,action:'raportPodglad'})})).json();
@@ -1291,6 +1299,10 @@ function mergePull(j){
   const wd=new Set(S.weights.map(w=>w.date)); j.weights.forEach(w=>{ if(!wd.has(w.date)) S.weights.push(w); });
   const md=new Set(S.measures.map(m=>m.date)); j.measures.forEach(m=>{ if(!md.has(m.date)) S.measures.push(m); });
 }
+async function clLoad(){ const el=$('#clstan'); if(!el) return;
+  try{ const j=await (await fetch(S.settings.url+'?action=claude&token='+encodeURIComponent(S.settings.token))).json(); if(!$('#clstan')) return;
+    $('#clstan').textContent=j.ustawiony?('Klucz zapisany na serwerze · model '+j.model+(j.test?' · sprawdzony '+new Date(j.test.at).toLocaleString('pl-PL'):'')+'.'):'Brak klucza na serwerze.'; }
+  catch(e){ el.textContent='Brak połączenia z serwerem.'; } }
 let RAP={};
 async function rapLoad(){ const el=$('#rapstan'); if(!el) return;
   try{ const j=await (await fetch(S.settings.url+'?action=raport&token='+encodeURIComponent(S.settings.token))).json(); if(!$('#rapstan')) return; RAP=j.ok?j:{};

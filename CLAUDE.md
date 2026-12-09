@@ -28,13 +28,17 @@ Czytaj ten plik zamiast przeszukiwać repo. Po zmianie czegoś trwałego (migrac
 ## Łącznik Claude (`app/api/mcp`, MCP przez HTTP, wzór: crm /api/mcp/dane)
 - Adres `https://trening.ldesk.pl/api/mcp?klucz=…` (klucz `mcp_key` w settings, tworzy się sam, `lib/lacznik.js`). Narzędzia: `tydzien`, `dane_opis`, `dane_sql` (tylko odczyt, bez settings/errors/lustro/usuniete), `raport_zapisz`, `raport_podglad`, `raport_wysylka`.
 
+## Claude na serwerze (`lib/claude.js`, 09.12.2026, zamiast estimate_/eanLookup_ w Kod.gs)
+- Klucz API wpisuje Łukasz w apce: Ustawienia → Claude (`claude_key` szyfrowany, test „banan 120 g” przed zapisem, zły klucz nie nadpisuje dobrego), model `claude_model` (domyślnie claude-sonnet-5-5 jak w Apps Script). GET `?action=claude`, POST `claudeZapisz`.
+- Z kluczem: `estimate` (posiłek ze słów, ten sam prompt i narzędzie) i `ean` (produkty w bazie → Open Food Facts → Claude z wyszukiwarką, zapis do `produkty`) idą przez serwer. Bez klucza dalej przez Apps Script.
+
 ## Okres przejściowy (`lib/arkusz.js`)
 - Apps Script „Sterowanie domem i Żelazny Dziennik” (repo `apps-script/`, arkusz 1K0V9Jowkb7Iphea_lOn63BTfNeWy8-y5X9LCXxiI-bA) dalej prowadzi arkusz:
   - lustro: każda zmiana z apki idzie też do arkusza (tabela `lustro`, ponowienia), bo arkusz czytają raport niedzielny, zadanie Claude „Raport trenera” i dom,
   - z arkusza co ok. 4 min (tło) wraca sen i kroki ze Skrótów i z ładowarki, waga z wagi, wejścia na siłownię, badania (`zArkusza`); usunięte w apce nie wracają (`usuniete`),
-  - EAN, szacowanie AI i badania z Dysku na razie przez Apps Script (klucz Claude i Dysk są tam).
+  - badania z Dysku na razie przez Apps Script (Dysk jest tam); EAN i szacowanie AI przez serwer, gdy jest klucz Claude.
 - Tło: Notatki przy swoim `/api/v1/tlo` budzą `POST /api/v1/tlo` (most).
 - Inne akcje GET (Skróty: daily, gym, phone; dom) serwer przekazuje do Apps Script, więc adres serwera może zastąpić adres skryptu.
 
 ## Do zrobienia (plan: projekt Dom, claude/plan-wyjscia-z-apps-script.md)
-EAN i AI, badania z Dysku, potem koniec lustra i arkusza.
+Badania z Dysku, potem koniec lustra i arkusza.

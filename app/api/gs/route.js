@@ -8,6 +8,7 @@ import { tx } from "@/lib/db";
 import { cateringTeraz, cateringStan, cateringZapisz } from "@/lib/catering";
 import { raportStan, wyslijRaport } from "@/lib/raport";
 import { mcpAdres } from "@/lib/lacznik";
+import { claudeKey, estimate, offFetch, aiEan, claudeStan, claudeZapisz } from "@/lib/claude";
 import { setSetting } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -39,6 +40,7 @@ export async function GET(req) {
       return json({ ok: true, ...(await dietRange(p.from || "", p.to || "")), gym: await gymRecent() });
     }
     if (p.action === "kv") return json({ ok: true, ...(await cateringStan()) });
+    if (p.action === "claude") return json({ ok: true, ...(await claudeStan()) });
     if (p.action === "raport") return json({ ok: true, ...(await raportStan()), lacznik: await mcpAdres() });
     if (p.action === "snapshot") return json({ ok: true, snapshot: JSON.parse((await getSetting("snapshot")) || "null") });
     // reszta (Skróty: daily, gym, phone; dom) na razie jak dawniej w Apps Script
@@ -64,9 +66,25 @@ export async function POST(req) {
       const code = String(body.code || "").replace(/\D/g, "");
       const mam = code && (await getProduct(code));
       if (mam) return json({ ok: true, product: mam });
-      const j = await gsPost({ action: "ean", code }, 90000, s.cfg);
-      if (j.ok && j.product?.per100) await tx((q) => saveProduct(q, code, j.product, j.product.src || "arkusz"));
-      return json(j);
+      if (!(await claudeKey())) {
+        const j = await gsPost({ action: "ean", code }, 90000, s.cfg);
+        if (j.ok && j.product?.per100) await tx((q) => saveProduct(q, code, j.product, j.product.src || "arkusz"));
+        return json(j);
+      }
+      // jak eanLookup_ w Kod.gs: baza produktów → Open Food Facts → Claude z wyszukiwarką
+      if (!code) return json({ ok: false, error: "Brak kodu" });
+      const off = await offFetch(code);
+      if (off?.per100) {
+        await tx((q) => saveProduct(q, code, off, "Open Food Facts"));
+        return json({ ok: true, product: { ...off, src: "Open Food Facts" } });
+      }
+      const hint = off?.name || "";
+      const ai = await aiEan(code, hint);
+      if (ai?.per100) {
+        await tx((q) => saveProduct(q, code, ai, "Claude (internet)"));
+        return json({ ok: true, product: { ...ai, src: "Claude (internet)" } });
+      }
+      return json({ ok: true, product: null, hint, note: ai?.error || "" });
     }
     if (body.action === "kvZapisz") return json(await cateringZapisz(body.email, body.haslo));
     if (body.action === "kvTeraz") return json(await cateringTeraz());
@@ -75,7 +93,8 @@ export async function POST(req) {
       await setSetting("raport_wl", body.wl ? "1" : "0");
       return json({ ok: true, ...(await raportStan()) });
     }
-    if (body.action === "estimate") return json(await gsPost({ action: "estimate", text: body.text }, 60000, s.cfg));
+    if (body.action === "estimate") return json((await claudeKey()) ? await estimate(body.text) : await gsPost({ action: "estimate", text: body.text }, 60000, s.cfg));
+    if (body.action === "claudeZapisz") return json(await claudeZapisz(body.klucz));
     if (body.action === "labsScan") {
       const j = await gsPost({ action: "labsScan" }, 290000, s.cfg);
       wTle(() => zArkusza(true));
