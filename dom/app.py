@@ -2135,19 +2135,23 @@ BOOST = {}  # głowica -> czas ostatniego włączenia boostu (tylko w RAM; po re
 def boost_on(name):
     tid = cfg.get('trv', {}).get(name)
     try:
-        trv_call(tid, 'TRV.SetBoost', {'id': 0, 'duration': 1800})
+        # 10.12 (1.0.230): jedna próba z krótkim czasem; boost trwa 30 min, a odnawiamy co 20, więc nieudane odnowienie nic nie psuje
+        trv_call(tid, 'TRV.SetBoost', {'id': 0, 'duration': 1800}, tries=1, timeout=6)
         if not BOOST.get(name):
             log('grzejnik %s boost' % name)
         BOOST[name] = time.time()
     except Exception as e:
-        log('grzejnik %s boost blad %s' % (name, e))
+        # 10.12: dawniej błąd nie zapisywał czasu i płytka ponawiała boost w każdym obiegu pętli (3 x 10 s czekania),
+        # co rano blokowało pętlę na kilkadziesiąt sekund i zapychało bramkę („Too many calls pending”); teraz następna próba za 3 min
+        BOOST[name] = time.time() - 1200 + 180
+        log('grzejnik %s boost blad %s (kolejna proba za 3 min)' % (name, e))
 
 
 def boost_off(name):
     tid = cfg.get('trv', {}).get(name)
     BOOST.pop(name, None)
     try:
-        trv_call(tid, 'TRV.ClearBoost', {'id': 0})
+        trv_call(tid, 'TRV.ClearBoost', {'id': 0}, tries=2, timeout=6)
         log('grzejnik %s boost off' % name)
     except Exception as e:
         log('grzejnik %s boost off blad %s' % (name, e))
@@ -2237,6 +2241,9 @@ def boost_tick(asleep, m):
     if not state.get('boost_day') == day_key() or not PLAN['wake_boost']:
         return
     if not asleep or m >= 720:
+        mo = state.get('morn') or {}
+        if BOOST and mo.get('t0') and time.time() - mo['t0'] < 30:
+            return  # 10.12: wyłączenie boostu (wolne, przez bramkę) dopiero po starcie poranka, nie przed światłami
         state['boost_day'] = None
         for n in list(BOOST):
             boost_off(n)
