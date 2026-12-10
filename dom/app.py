@@ -2242,7 +2242,7 @@ def boost_tick(asleep, m):
         return
     if not asleep or m >= 720:
         mo = state.get('morn') or {}
-        if BOOST and mo.get('t0') and time.time() - mo['t0'] < 30:
+        if BOOST and m < 720 and not (mo.get('t0') and time.time() - mo['t0'] >= 30):
             return  # 10.12: wyłączenie boostu (wolne, przez bramkę) dopiero po starcie poranka, nie przed światłami
         state['boost_day'] = None
         for n in list(BOOST):
