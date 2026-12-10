@@ -2138,15 +2138,16 @@ def boost_on(name):
     tid = cfg.get('trv', {}).get(name)
     try:
         # 10.12 (1.0.230): jedna próba z krótkim czasem; boost trwa 30 min, a odnawiamy co 20, więc nieudane odnowienie nic nie psuje
+        t0 = time.time()
         trv_call(tid, 'TRV.SetBoost', {'id': 0, 'duration': 1800}, tries=1, timeout=6)
-        if not BOOST.get(name):
-            log('grzejnik %s boost' % name)
+        # 10.12: każde odnowienie do logu z czasem odpowiedzi bramki (diagnoza, dlaczego rano odnowienia nie przechodzą)
+        log('grzejnik %s boost%s (%.1f s)%s' % (name, ' odnowiony' if BOOST.get(name) else '', time.time() - t0, trv_signal(tid)))
         BOOST[name] = time.time()
     except Exception as e:
         # 10.12: dawniej błąd nie zapisywał czasu i płytka ponawiała boost w każdym obiegu pętli (3 x 10 s czekania),
         # co rano blokowało pętlę na kilkadziesiąt sekund i zapychało bramkę („Too many calls pending”); teraz następna próba za 3 min
         BOOST[name] = time.time() - 1200 + 180
-        log('grzejnik %s boost blad %s (kolejna proba za 3 min)' % (name, e))
+        log('grzejnik %s boost blad %s (kolejna proba za 3 min)%s' % (name, e, trv_signal(tid)))
 
 
 def boost_off(name):
