@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.229'
+VERSION = '1.0.230'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -232,7 +232,7 @@ SRV = ['https://dom.ldesk.pl/api/gs', 0]
 
 def gas(params, want=True, action='esp'):
     if not in_main():
-        GAS_Q.append((params, want, action))  # 06.12: z szybkiego wątku: wyśle główna pętla
+        GAS_Q.append((params, want, action, time.time()))  # 06.12: z szybkiego wątku: wyśle główna pętla
         return None
     srv = cfg.get('srv_url', SRV[0])
     if srv and time.time() - SRV[1] > 300:
@@ -2730,7 +2730,9 @@ def fast_tick():
         panel_q_run()  # 09.12: polecenia z serwera (szybki wątek tylko dyfuzor i światła), poza blokadą: drzwi dalej działają
     if GAS_Q and in_main():
         while GAS_Q:
-            prm, wnt, act = GAS_Q.pop(0)
+            prm, wnt, act, tq = GAS_Q.pop(0)
+            if act != 'esp' and time.time() - tq > 5:
+                log('serwer (%s): wysylka %d s po zdarzeniu (petla zajeta)' % (act, time.time() - tq))
             try:
                 res = gas(prm, wnt, act)
                 if act == 'wstalem':
@@ -2957,6 +2959,13 @@ def bed_door(opened):
         if asleep and wake_hold() and MOT.get('wake_day') != day_key():
             MOT['wake_day'] = day_key()
             log('drzwi sypialni w trakcie budzenia: wstalem')
+            # 10.12 (1.0.230): światło od razu z drzwi, bez czekania na pętlę i serwer (rano było kilkadziesiąt sekund);
+            # salon i kuchnia w barwie poranka, łazienka w świetle poranka; reszta poranka po odpowiedzi serwera
+            try:
+                room_set('work', True, 'wstalem (drzwi)')
+                bath_wake_light()
+            except Exception as e:
+                print('drzwi rano', e)
             try:
                 gas({'src': 'drzwi'}, action='wstalem')
             except Exception as e:
