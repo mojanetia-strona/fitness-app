@@ -1144,6 +1144,8 @@ def light_target(room='work', m=None):
     dark = m >= ss or m < 240  # po zachodzie słońca (zmierzch) do 4:00
     ef = max(PLAN.get('eve_from', 1140), ss + 120) if ss + 120 < 1440 else PLAN.get('eve_from', 1140)
     if room == 'bath':
+        if state.get('asleep') and MOT.get('wake_day') == day_key():
+            return PLAN.get('morn_k', 2800), PLAN.get('morn_dim', 50)  # 10.12: wstałem z budzenia (drzwi), serwer jeszcze nie odpisał
         if state.get('asleep') or nl_eve_on():
             return 2700, 10        # noc: jedna żarówka, minimum WiZ (10%), ciepło
         if morning_on():
@@ -1507,7 +1509,7 @@ def bath_tick():
             MOT['new'] = False
             log('lazienka ruch, ale plytka nie zna jeszcze zarowek lazienki')
         return
-    night = bool(state.get('asleep'))
+    night = bool(state.get('asleep')) and MOT.get('wake_day') != day_key()  # 10.12: po wstaniu z budzenia to już nie noc
     if MOT.get('rs') and time.time() - MOT.get('rs_at', 0) >= 0.7:
         # polecenie po UDP bywa gubione: powtarzamy je jeszcze 3 razy co ~1 s
         MOT['rs'] -= 1
@@ -2966,11 +2968,10 @@ def bed_door(opened):
         if asleep and wake_hold() and MOT.get('wake_day') != day_key():
             MOT['wake_day'] = day_key()
             log('drzwi sypialni w trakcie budzenia: wstalem')
-            # 10.12 (1.0.230): światło od razu z drzwi, bez czekania na pętlę i serwer (rano było kilkadziesiąt sekund);
-            # salon i kuchnia w barwie poranka, łazienka w świetle poranka; reszta poranka po odpowiedzi serwera
+            # 10.12 (1.0.230): salon i kuchnia od razu z drzwi, bez czekania na pętlę i serwer (rano było kilkadziesiąt sekund);
+            # łazienka dalej na ruch, ale już w barwie poranka (nie nocnej); reszta poranka po odpowiedzi serwera
             try:
-                room_set('work', True, 'wstalem (drzwi)')
-                bath_wake_light()
+                room_set('work', True, 'wstalem (drzwi)')  # łazienka zostaje na czujniku ruchu (już w barwie poranka)
             except Exception as e:
                 print('drzwi rano', e)
             try:
@@ -4057,6 +4058,7 @@ def tick_rules(sync, q):
         except Exception:
             state['sleep_at'] = mins()
         noc_ruch('start')  # 09.12: początek nocy dla licznika pobudek w nocy (serwer)
+        MOT.pop('wake_day', None)  # 10.12: znacznik porannego wstania nie przechodzi na noc (barwa łazienki)
         if PLAN.get('lamp_salon'):  # najpierw światła (25.11), urządzenia potem
             plug_set(PLAN['lamp_salon'], False, 'lampa salon off')
         if PLAN.get('kitchen_led'):
