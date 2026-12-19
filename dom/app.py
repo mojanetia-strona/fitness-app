@@ -30,7 +30,7 @@ if hasattr(requests, 'request'):
 
     requests.request = _req_timeout
 
-VERSION = '1.0.230'
+VERSION = '1.0.231'
 
 # 06.12: główna pętla czeka na sieć (arkusz, nawilżacze, gniazdka, bramka) nawet kilkanaście sekund; w tym czasie
 # drzwi sypialni i ruch w łazience czekały (drzwi do 16 s, łazienka „nie zapala się”). Teraz osobny lekki wątek
@@ -991,7 +991,7 @@ def wiz_power_on(ip, why):
     if state.get('asleep') or state.get('wl'):
         log('klawisz: %s wrocila do sieci (%s), noc - zostaje zgaszona' % (ip[-3:], why))
         return
-    if (SNAP['boot_rc'] == 'zasilanie' and time.time() - BOOT_T[0] < 1200) or SNAP['restore_at'] or RS:
+    if (SNAP['boot_rc'] == 'zasilanie' and time.time() - BOOT_T[0] < 1200) or SNAP['restore_at'] or RS or SNAP.get('out'):
         return  # 08.12: brak prądu w całym mieszkaniu, nie klawisz: stan sprzed przywraca restore_tick (do 20 min)
     if wiz_away(ip):
         log('klawisz: %s wrocila do sieci (%s), mnie nie ma - zostaje zgaszona' % (ip[-3:], why))
@@ -1224,8 +1224,23 @@ def wiz_scan_tick():
             log('zarowki: wyszukiwanie niedostepne (%s)' % e)
     if not WS['sock']:
         return
-    # odpowiedzi
-    for _ in range(60):
+    # 19.12: wersje oprogramowania żarówek raz, 2 min po starcie (sprawdzenie, czy WiZ nie zmienił czegoś aktualizacją)
+    if not WS.get('fw_ask') and t - BOOT_T[0] > 120:
+        WS['fw_ask'] = t
+        WS['fw'] = {}
+        for x in list(WS['seen'].values()):
+            try:
+                WS['sock'].sendto(b'{"method":"getSystemConfig","params":{}}', (x['ip'], 38899))
+            except Exception:
+                pass
+    if WS.get('fw_ask') and WS.get('fw') is not None and t - WS['fw_ask'] > 20:
+        vs = {}
+        for v in WS['fw'].values():
+            vs[v] = vs.get(v, 0) + 1
+        log('zarowki: oprogramowanie %s (odpowiedzialo %d)' % (', '.join('%s x%d' % kv for kv in vs.items()) or '?', len(WS['fw'])))
+        WS['fw'] = None
+    # odpowiedzi (nie w trakcie serii w drugim wątku: zabierałoby jej potwierdzenia)
+    for _ in range(60 if not WS.get('burst') else 0):
         try:
             data, addr = WS['sock'].recvfrom(1024)
         except Exception:
@@ -1235,6 +1250,10 @@ def wiz_scan_tick():
         except Exception:
             continue
         x = r.get('result') if isinstance(r, dict) else None
+        if isinstance(x, dict) and x.get('fwVersion'):
+            if WS.get('fw') is not None:
+                WS['fw'][addr[0]] = x['fwVersion']
+            continue
         if not isinstance(x, dict) or not x.get('mac'):
             continue
         WS['seen'][x['mac']] = {'ip': addr[0], 't': t, 'p': {k: x[k] for k in ('state', 'temp', 'dimming', 'sceneId') if k in x}}
@@ -1360,8 +1379,8 @@ def wiz_scan_tick():
             st['ok'] += len(d)
             st['rs'] += c['rs']
             st['slow'] += sum(1 for v in d if v > 3)
-            log('polecenie %s %s: %d/%d potwierdzone (w serii do 4 s: %d), najwolniej %.1f s, ponowien %d%s' % (
-                c['room'], 'on' if c['on'] else 'off', len(d), c['n'], c.get('burst', 0), d[-1] if d else 0, c['rs'],
+            log('polecenie %s %s: %d/%d potwierdzone (w serii do 4 s: %d, odpowiedzi w serii %s), najwolniej %.1f s, ponowien %d%s' % (
+                c['room'], 'on' if c['on'] else 'off', len(d), c['n'], c.get('burst', 0), c.get('nrep', '?'), d[-1] if d else 0, c['rs'],
                 '' if not c['left'] else ', BRAK: ' + ' '.join('.' + i.split('.')[-1] for i in c['left'])))
     pres = ws_present()
     if not WS['inv']:
@@ -1410,14 +1429,26 @@ def room_burst(ips, pr, cmd):
     ask = b'{"method":"getPilot","params":{}}'
     left = set(ips)
     t0 = time.ticks_ms()
-    last = -1000
+    last = -10000
+    last_ask = 0
+    WS['burst'] = True
+    nrep = 0
+    # 19.12: od 17.12 seria co 0,25 s nie dostawała żadnego potwierdzenia (żarówki potwierdzały dopiero po 10-60 s
+    # ze zwykłych ponowień co 1,5 s). Teraz spokojniej: polecenie co 1 s, pytanie o stan co 0,4 s.
     while left and time.ticks_diff(time.ticks_ms(), t0) < PLAN.get('burst_ms', 4000):
         now = time.ticks_ms()
-        if time.ticks_diff(now, last) >= 250:
+        if time.ticks_diff(now, last) >= PLAN.get('burst_cmd_ms', 1000):
             last = now
+            last_ask = now
             for ip in left:
                 try:
                     sock.sendto(msg, (ip, 38899))
+                except Exception:
+                    pass
+        elif time.ticks_diff(now, last_ask) >= PLAN.get('burst_ask_ms', 400):
+            last_ask = now
+            for ip in left:
+                try:
                     sock.sendto(ask, (ip, 38899))
                 except Exception:
                     pass
@@ -1426,6 +1457,7 @@ def room_burst(ips, pr, cmd):
                 data, addr = sock.recvfrom(1024)
             except Exception:
                 break
+            nrep += 1
             try:
                 x = json.loads(data).get('result')
             except Exception:
@@ -1445,7 +1477,9 @@ def room_burst(ips, pr, cmd):
                     cmd['left'].discard(ip)
                     cmd['done'][ip] = time.ticks_diff(time.ticks_ms(), t0) / 1000
         time.sleep_ms(20)
+    WS['burst'] = False
     cmd['burst'] = len(ips) - len(left)
+    cmd['nrep'] = nrep
 
 
 def room_set(room, on, why=''):
@@ -1649,7 +1683,8 @@ def fb_process():
         return
     rm = list(rooms)[0]
     if rm in ('bed', 'work') and PLAN.get('lt_auto', True) and not (state.get('asleep') or state.get('wl')) \
-            and not (SNAP['boot_rc'] == 'zasilanie' and now - BOOT_T[0] < 1200) and not RS and not wiz_away(ips[0]):
+            and not (SNAP['boot_rc'] == 'zasilanie' and now - BOOT_T[0] < 1200) and not RS and not SNAP.get('out') \
+            and not SNAP['restore_at'] and not wiz_away(ips[0]):
         # klawisz zasila cały pokój: zapalamy od razu wszystkie jego żarówki jedną serią (25.11, koniec „na raty”)
         WZ['hot'] = (rm, now + 30)
         room_set(rm, True, 'klawisz')
@@ -2696,6 +2731,10 @@ FTL = _thread.allocate_lock() if _thread else _NoLock()  # 06.12: szybka pętla 
 def quick_thread():
     while True:
         try:
+            if NET[1] and time.ticks_diff(time.ticks_ms(), NET[0]) > 90000:
+                # 19.12: licznik „czekam na sieć” nie może wisieć (wątek kręciłby się bez końca obok pętli)
+                QT['stuck'] = QT.get('stuck', 0) + 1
+                NET[1] = 0
             if NET[1] and time.ticks_diff(time.ticks_ms(), NET[0]) > 150:
                 QT['n'] += 1
                 fast_tick()
@@ -4485,8 +4524,33 @@ SNAP_DEV = {'salon_hum': ('on', 'sh_mode', 'sh_target'), 'salon_pur': ('on', 'sp
 SNAP = {'t': 0, 'boot_rc': None, 'restore_at': 0, 'js': None}
 
 
+def snap_out_tick():
+    """19.12: brak prądu na samych światłach przy działającej płytce (19.12: żarówki zniknęły na 20 min, płytka
+    i router działały). Wtedy zapis stanu domu kasował znikające żarówki, a po powrocie prądu zapisał stan „po”
+    (żarówki zapalone same z siebie, część kuchni zgaszona), więc nie było czego przywracać. Teraz: gdy naraz zniknie
+    min. 80% znanych żarówek, zapis stoi, a gdy wróci połowa, przywracamy stan sprzed (bez restartu płytki)."""
+    if time.time() - SNAP.get('chk', 0) < 5 or RS or SNAP['restore_at']:
+        return
+    SNAP['chk'] = time.time()
+    known = SNAP.get('known') or []
+    if len(known) < 5:
+        return
+    pres = set(x['ip'] for x in ws_present().values())
+    n = len([ip for ip in known if ip in pres])
+    if not SNAP.get('out'):
+        if n < 0.2 * len(known):
+            SNAP['out'] = time.time()
+            log('zarowki: zniknelo %d/%d naraz (brak pradu na swiatlach?), zapisany stan domu czeka na ich powrot' % (
+                len(known) - n, len(known)))
+    elif n >= 0.5 * len(known):
+        log('zarowki wrocily po %d min (%d/%d): przywracam stan sprzed' % ((time.time() - SNAP['out']) / 60, n, len(known)))
+        SNAP['out'] = 0
+        SNAP['restore_at'] = time.time() + 20  # chwila na maruderki; resztę i tak dokańcza restore_tick do skutku
+
+
 def snap_tick():
-    if SNAP['restore_at'] or RS or time.time() - SNAP['t'] < 120:
+    snap_out_tick()
+    if SNAP.get('out') or SNAP['restore_at'] or RS or time.time() - SNAP['t'] < 120:
         return  # czekamy na przywrócenie po braku prądu (nie zapisujemy stanu „wszystko wyłączone”)
     SNAP['t'] = time.time()
     try:
@@ -4521,9 +4585,16 @@ def snap_tick():
     for x in ws_present().values():  # pozostałe żarówki: stan z wyszukiwania (bez dodatkowych pytań)
         if x['ip'] not in (PLAN.get('wiz_lamps') or []):
             d['wiz_' + x['ip']] = dict(x['p'])
+    known = [k[4:] for k in d if k.startswith('wiz_') and k[4:] not in (PLAN.get('wiz_lamps') or [])]
+    pres_ips = set(x['ip'] for x in ws_present().values())
+    if len(known) >= 5 and len([ip for ip in known if ip in pres_ips]) < 0.2 * len(known):
+        SNAP['known'] = known  # większość żarówek zniknęła naraz: to brak prądu, nie klawisz; zapisu nie ruszamy
+        snap_out_tick()
+        return
     for key in [k for k in d if k.startswith('wiz_') and k[4:] not in (PLAN.get('wiz_lamps') or [])]:
-        if not any(x['ip'] == key[4:] for x in ws_present().values()):
+        if key[4:] not in pres_ips:
             del d[key]  # żarówka bez prądu (klawisz wyłączony): nie przywracamy jej po braku prądu
+    SNAP['known'] = [k[4:] for k in d if k.startswith('wiz_') and k[4:] not in (PLAN.get('wiz_lamps') or [])]
     js = json.dumps(d)
     if js == SNAP['js']:
         return
@@ -4551,7 +4622,7 @@ def restore_tick():
             log('prad: brak zapisanego stanu urzadzen, nic nie przywracam')
             return
         RS.clear()
-        RS['until'] = BOOT_T[0] + 1200
+        RS['until'] = time.time() + 1200
         RS['bulbs'] = {k[4:]: v for k, v in d.items() if k.startswith('wiz_') and v}
         RS['plugs'] = {k: d[k] for k in ('lamp_salon', 'kitchen_led') if d.get(k) and PLAN.get(k)}
         RS['devs'] = {k: d[k] for k in SNAP_DEV if d.get(k) and dev.get(k)}
@@ -4732,7 +4803,8 @@ def run():
             if time.time() - state.get('hb', 0) > 1800:
                 state['hb'] = time.time()
                 q = state.get('q') or [None] * 4
-                flush_log('ok RH %s T %s CO2 %s PM %s (qingping %s) | sypialnia RH %s | %s | mem %d' % (q[0], q[2], q[3], q[1], state.get('q_pw'), state.get('bed_rh'), trv_brief(), gc.mem_free()))
+                flush_log('ok RH %s T %s CO2 %s PM %s (qingping %s) | sypialnia RH %s | %s | mem %d' % (q[0], q[2], q[3], q[1], state.get('q_pw'), state.get('bed_rh'), trv_brief(), gc.mem_free())
+                          + ' | watek %d net %d zawis %d' % (QT['n'], NET[1], QT.get('stuck', 0)))
             # 02.12: nowe wersje wgrywają się same tylko w nocy (3:00-4:00, raz na dobę); w dzień po wyjęciu płytki z gniazdka
             if 180 <= mins() < 240 and state.get('upd_day') != day_key():
                 state['upd_day'] = day_key()
