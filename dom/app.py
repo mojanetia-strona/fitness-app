@@ -4645,11 +4645,22 @@ def restore_tick():
             cur = x['p'].get('state')
         if cur is None:
             continue  # jeszcze nie wróciła do sieci
-        if bool(cur) == bool(st.get('state')):
-            del RS['bulbs'][ip]
+        mac = ([m for m, y in WS['seen'].items() if y['ip'] == ip] or [''])[0]
+        if bool(cur) == bool(st.get('state')) or (room_of(mac) == 'bath' and st.get('state')):
+            del RS['bulbs'][ip]  # 19.12: łazienkę zapala tylko czujnik ruchu, nie przywracanie
             continue
-        pr = {k: v for k, v in st.items() if k != 'state'} if st.get('state') else {}
-        pr['state'] = bool(st.get('state'))
+        pr = {'state': bool(st.get('state'))}
+        if st.get('state'):
+            # 19.12: zapis ma też sceneId (0); polecenie z barwą i sceneId naraz żarówka odrzuca, więc kuchnia
+            # (.53, .57-.60) przez 20 min się nie zapaliła. Scena albo barwa, nigdy oba.
+            if st.get('sceneId'):
+                pr['sceneId'] = st['sceneId']
+            elif st.get('temp'):
+                pr['temp'] = st['temp']
+            elif st.get('r') is not None:
+                pr.update({k: st[k] for k in ('r', 'g', 'b') if k in st})
+            if st.get('dimming'):
+                pr['dimming'] = st['dimming']
         groups.setdefault(json.dumps(pr), []).append(ip)
     for pj, ips in groups.items():
         pr = json.loads(pj)
@@ -4658,7 +4669,8 @@ def restore_tick():
             WS.setdefault('want', {})[ip] = {'p': pr, 'until': time.time() + 300, 'at': time.time(), 'cmd': cmd}
             WZ['st'][ip] = pr['state']
         room_burst(ips, pr, cmd)
-        RS['done'] += ['%s %s' % (ip[-3:], 'wl' if pr['state'] else 'wyl') for ip in ips]
+        RS['done'] += ['%s %s' % (ip[-3:], 'wl' if pr['state'] else 'wyl') for ip in ips
+                       if '%s %s' % (ip[-3:], 'wl' if pr['state'] else 'wyl') not in RS['done']]
     for key, st in list(RS['plugs'].items()):
         if plug_set(PLAN[key], bool(st.get('on')), 'prad: %s %s' % (key, 'wl' if st.get('on') else 'wyl')):
             del RS['plugs'][key]
