@@ -4809,6 +4809,16 @@ def run():
             if 180 <= mins() < 240 and state.get('upd_day') != day_key():
                 state['upd_day'] = day_key()
                 check_update()
+            # 19.12: od 17.12 (6. dzień bez restartu) żarówki przestały potwierdzać serie, po restarcie 19.12 od razu
+            # znów 0,5 s. Zapobiegawczo: restart co noc o 3:45, gdy śpię (stan i tak wraca z pliku, światła bez zmian).
+            if 225 <= mins() < 240 and state.get('asleep') and time.time() - BOOT_T[0] > 72000 \
+                    and state.get('rst_day') != day_key():
+                state['rst_day'] = day_key()
+                save_state()
+                flush_log('nocny restart plytki (dzialala %d h, watek %d, net %d, zawis %d)' % (
+                    (time.time() - BOOT_T[0]) / 3600, QT['n'], NET[1], QT.get('stuck', 0)))
+                time.sleep(2)
+                machine.reset()
             if not network.WLAN(network.STA_IF).isconnected():
                 machine.reset()
         except Exception as e:
